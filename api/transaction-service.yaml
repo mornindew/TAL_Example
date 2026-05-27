@@ -1,0 +1,475 @@
+openapi: 3.0.3
+info:
+  title: Transaction Service
+  description: Microservice for processing ATM transactions (withdraw, deposit, transfer)
+  version: 1.0.0
+  contact:
+    name: ATM System Team
+    email: atm-team@bank.com
+
+servers:
+  - url: http://localhost:8081/api/v1
+    description: Development server
+  - url: https://api.bank.com/transactions/v1
+    description: Production server
+
+paths:
+  /transactions/withdraw:
+    post:
+      summary: Process withdrawal transaction
+      description: Debit amount from account with validation and limits
+      operationId: processWithdrawal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WithdrawalRequest'
+      responses:
+        '200':
+          description: Withdrawal processed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResponse'
+        '400':
+          description: Invalid request or insufficient funds
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Transaction limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /transactions/deposit:
+    post:
+      summary: Process deposit transaction
+      description: Credit amount to account with validation and limits
+      operationId: processDeposit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepositRequest'
+      responses:
+        '200':
+          description: Deposit processed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResponse'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Transaction limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /transactions/transfer:
+    post:
+      summary: Process transfer transaction
+      description: Transfer funds between accounts atomically
+      operationId: processTransfer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRequest'
+      responses:
+        '200':
+          description: Transfer processed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResponse'
+        '400':
+          description: Invalid request or insufficient funds
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Transaction limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /transactions/{transactionId}:
+    get:
+      summary: Get transaction details
+      description: Retrieve transaction information by ID
+      operationId: getTransaction
+      parameters:
+        - name: transactionId
+          in: path
+          required: true
+          description: Transaction identifier
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Transaction details retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '404':
+          description: Transaction not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /transactions/{transactionId}/status:
+    get:
+      summary: Get transaction status
+      description: Check the current status of a transaction
+      operationId: getTransactionStatus
+      parameters:
+        - name: transactionId
+          in: path
+          required: true
+          description: Transaction identifier
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Transaction status retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionStatus'
+        '404':
+          description: Transaction not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /accounts/{accountId}/transactions:
+    get:
+      summary: Get account transaction history
+      description: Retrieve transaction history for an account
+      operationId: getAccountTransactions
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          description: Account identifier
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+        - name: limit
+          in: query
+          description: Maximum number of transactions to return
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          description: Number of transactions to skip
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: startDate
+          in: query
+          description: Start date for transaction history
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          description: End date for transaction history
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Transaction history retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionHistory'
+        '400':
+          description: Invalid query parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+components:
+  schemas:
+    WithdrawalRequest:
+      type: object
+      required:
+        - accountId
+        - amount
+        - sessionId
+      properties:
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+          example: 'ACC-1004'
+        amount:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+          minimum: 0.01
+          maximum: 1000.00
+          example: 100.00
+        sessionId:
+          type: string
+          format: uuid
+        terminalId:
+          type: string
+          example: 'ATM-001'
+        description:
+          type: string
+          maxLength: 255
+          example: 'ATM Withdrawal'
+
+    DepositRequest:
+      type: object
+      required:
+        - accountId
+        - amount
+        - sessionId
+      properties:
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        amount:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+          minimum: 0.01
+          maximum: 50000.00
+        sessionId:
+          type: string
+          format: uuid
+        terminalId:
+          type: string
+        description:
+          type: string
+          maxLength: 255
+          example: 'ATM Deposit'
+
+    TransferRequest:
+      type: object
+      required:
+        - sourceAccountId
+        - destinationAccountId
+        - amount
+        - sessionId
+      properties:
+        sourceAccountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        destinationAccountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        amount:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+          minimum: 0.01
+          maximum: 25000.00
+        sessionId:
+          type: string
+          format: uuid
+        terminalId:
+          type: string
+        description:
+          type: string
+          maxLength: 255
+          example: 'ATM Transfer'
+
+    TransactionResponse:
+      type: object
+      required:
+        - transactionId
+        - status
+        - accountId
+        - amount
+        - newBalance
+        - timestamp
+      properties:
+        transactionId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [SUCCESS, FAILED, PENDING]
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        amount:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+        newBalance:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+        availableBalance:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+        timestamp:
+          type: string
+          format: date-time
+        receiptNumber:
+          type: string
+        terminalId:
+          type: string
+
+    Transaction:
+      type: object
+      required:
+        - transactionId
+        - type
+        - accountId
+        - amount
+        - status
+        - timestamp
+      properties:
+        transactionId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [WITHDRAWAL, DEPOSIT, TRANSFER_DEBIT, TRANSFER_CREDIT, BALANCE_INQUIRY]
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        destinationAccountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+          description: For transfer transactions only
+        amount:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+        balanceAfter:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+        status:
+          type: string
+          enum: [SUCCESS, FAILED, PENDING, CANCELLED]
+        timestamp:
+          type: string
+          format: date-time
+        terminalId:
+          type: string
+        sessionId:
+          type: string
+          format: uuid
+        description:
+          type: string
+        receiptNumber:
+          type: string
+
+    TransactionStatus:
+      type: object
+      required:
+        - transactionId
+        - status
+        - timestamp
+      properties:
+        transactionId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [SUCCESS, FAILED, PENDING, CANCELLED]
+        timestamp:
+          type: string
+          format: date-time
+        statusMessage:
+          type: string
+        lastUpdated:
+          type: string
+          format: date-time
+
+    TransactionHistory:
+      type: object
+      required:
+        - accountId
+        - transactions
+        - pagination
+      properties:
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        transactions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Transaction'
+        pagination:
+          type: object
+          properties:
+            total:
+              type: integer
+            limit:
+              type: integer
+            offset:
+              type: integer
+            hasMore:
+              type: boolean
+
+    Error:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          enum: [
+            INVALID_AMOUNT,
+            INSUFFICIENT_FUNDS,
+            LIMIT_EXCEEDED,
+            ACCOUNT_NOT_FOUND,
+            ACCOUNT_LOCKED,
+            TRANSACTION_NOT_FOUND,
+            INVALID_REQUEST,
+            INTERNAL_ERROR
+          ]
+        message:
+          type: string
+        details:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        transactionId:
+          type: string
+          format: uuid
+
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+security:
+  - BearerAuth: []
