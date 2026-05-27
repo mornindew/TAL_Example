@@ -173,9 +173,11 @@ CALL COMMIT_TMF_TRANSACTION(tmf_status);  ! Durable commit
 
 | Account key | Holder | Type | Balance | PIN |
 |---|---|---|---|---|
-| `ACC-1004` | John K. Martinez | CHECKING | $4,820.00 | 1234 |
-| `ACC-2081` | Sarah L. Chen | SAVINGS | $12,350.00 | 5678 |
-| `ACC-5530` | Demo Corp LLC | BUSINESS | $98,210.00 | 9999 |
+| `ACC-1004` | John K. Martinez | CHECKING | $4,820.00 | [GENERATED] |
+| `ACC-2081` | Sarah L. Chen | SAVINGS | $12,350.00 | [GENERATED] |
+| `ACC-5530` | Demo Corp LLC | BUSINESS | $98,210.00 | [GENERATED] |
+
+**Note**: PINs are generated during database setup and stored securely. For development testing, use the PIN generation utility in `SETUPDB.TAL` to create test credentials.
 
 ---
 
@@ -190,12 +192,23 @@ CALL COMMIT_TMF_TRANSACTION(tmf_status);  ! Durable commit
 
 ---
 
-## Notes on production deployment
+## Security requirements for production deployment
+
+### PIN Security and HSM Integration
 
 - **PIN security**: `VERIFY_PIN` in this source does a direct byte comparison
   for clarity. Production deployments must replace this with an HSM call
   (`TANDEM_HSM_VERIFY_PIN`) so the plaintext PIN never leaves the EPP/HSM
   boundary (ISO 9564 requirement).
+
+- **Credential management**: All PINs must be generated using cryptographically
+  secure random number generators and stored as salted hashes. Never store
+  plaintext credentials in any system component.
+
+- **PCI-DSS compliance**: Implement proper key management, encryption at rest,
+  and secure transmission protocols for all cardholder data.
+
+### Infrastructure Security
 
 - **Dual-node failover**: Deploy the PATHWAY ServerClass across both nodes
   of a NonStop pair. TMF and Enscribe handle automatic recovery; no
@@ -204,6 +217,14 @@ CALL COMMIT_TMF_TRANSACTION(tmf_status);  ! Durable commit
 - **Enscribe mirroring**: Configure `$DATA1` as a mirrored disk volume so
   the ACCOUNTS and AUDITLOG files survive a single disk failure.
 
+- **Network security**: Implement TLS encryption for all client-server
+  communications and restrict network access to authorized systems only.
+
+### Financial Data Integrity
+
 - **FIXED(2) arithmetic**: All monetary amounts are stored and computed as
   `FIXED(2)` (scaled integers, factor 100). Never use floating-point for
   financial calculations on NonStop.
+
+- **Audit logging**: All transactions must be logged to tamper-evident
+  audit trails with cryptographic integrity protection.
