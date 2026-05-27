@@ -1,0 +1,430 @@
+openapi: 3.0.3
+info:
+  title: Account Service
+  description: Microservice for managing ATM account operations
+  version: 1.0.0
+  contact:
+    name: ATM System Team
+    email: atm-team@bank.com
+
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Development server
+  - url: https://api.bank.com/accounts/v1
+    description: Production server
+
+paths:
+  /accounts/{accountId}:
+    get:
+      summary: Get account details
+      description: Retrieve account information by account ID
+      operationId: getAccount
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          description: Account identifier
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+            example: 'ACC-1004'
+      responses:
+        '200':
+          description: Account details retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '404':
+          description: Account not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    
+    put:
+      summary: Update account details
+      description: Update account information
+      operationId: updateAccount
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          description: Account identifier
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountUpdate'
+      responses:
+        '200':
+          description: Account updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          description: Invalid request data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Account not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /accounts/{accountId}/balance:
+    get:
+      summary: Get account balance
+      description: Retrieve current and available balance for an account
+      operationId: getAccountBalance
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          description: Account identifier
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+      responses:
+        '200':
+          description: Balance retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Balance'
+        '404':
+          description: Account not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /accounts/{accountId}/lock:
+    post:
+      summary: Lock account
+      description: Lock account due to security violations
+      operationId: lockAccount
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          description: Account identifier
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LockRequest'
+      responses:
+        '200':
+          description: Account locked successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LockResponse'
+        '404':
+          description: Account not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /accounts/{accountId}/unlock:
+    post:
+      summary: Unlock account
+      description: Unlock a previously locked account
+      operationId: unlockAccount
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          description: Account identifier
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UnlockRequest'
+      responses:
+        '200':
+          description: Account unlocked successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnlockResponse'
+        '404':
+          description: Account not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /accounts/{accountId}/pin/verify:
+    post:
+      summary: Verify PIN
+      description: Verify PIN against account record
+      operationId: verifyPin
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          description: Account identifier
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PinVerificationRequest'
+      responses:
+        '200':
+          description: PIN verification result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PinVerificationResponse'
+        '404':
+          description: Account not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+components:
+  schemas:
+    Account:
+      type: object
+      required:
+        - accountId
+        - holderName
+        - accountType
+        - balance
+        - availableBalance
+        - status
+      properties:
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+          example: 'ACC-1004'
+        holderName:
+          type: string
+          maxLength: 30
+          example: 'John K. Martinez'
+        accountType:
+          type: string
+          enum: [CHECKING, SAVINGS, BUSINESS]
+          example: 'CHECKING'
+        balance:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+          example: 4820.00
+        availableBalance:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+          example: 4820.00
+        status:
+          type: string
+          enum: [ACTIVE, FROZEN, LOCKED, CLOSED]
+          example: 'ACTIVE'
+        pinAttempts:
+          type: integer
+          minimum: 0
+          maximum: 3
+          example: 0
+        flags:
+          type: object
+          properties:
+            overdraftEnabled:
+              type: boolean
+            wireTransferEnabled:
+              type: boolean
+            internationalEnabled:
+              type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    AccountUpdate:
+      type: object
+      properties:
+        holderName:
+          type: string
+          maxLength: 30
+        status:
+          type: string
+          enum: [ACTIVE, FROZEN, LOCKED, CLOSED]
+        flags:
+          type: object
+          properties:
+            overdraftEnabled:
+              type: boolean
+            wireTransferEnabled:
+              type: boolean
+            internationalEnabled:
+              type: boolean
+
+    Balance:
+      type: object
+      required:
+        - accountId
+        - balance
+        - availableBalance
+      properties:
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        balance:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+        availableBalance:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+        lastUpdated:
+          type: string
+          format: date-time
+
+    LockRequest:
+      type: object
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          enum: [PIN_FAILURES, FRAUD_DETECTION, MANUAL_LOCK, SYSTEM_LOCK]
+        description:
+          type: string
+          maxLength: 255
+
+    LockResponse:
+      type: object
+      required:
+        - accountId
+        - locked
+        - lockedAt
+      properties:
+        accountId:
+          type: string
+        locked:
+          type: boolean
+        lockedAt:
+          type: string
+          format: date-time
+        reason:
+          type: string
+
+    UnlockRequest:
+      type: object
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          maxLength: 255
+        authorizedBy:
+          type: string
+          maxLength: 50
+
+    UnlockResponse:
+      type: object
+      required:
+        - accountId
+        - unlocked
+        - unlockedAt
+      properties:
+        accountId:
+          type: string
+        unlocked:
+          type: boolean
+        unlockedAt:
+          type: string
+          format: date-time
+
+    PinVerificationRequest:
+      type: object
+      required:
+        - pinBlock
+      properties:
+        pinBlock:
+          type: string
+          description: ISO-0 encrypted PIN block
+          pattern: '^[A-F0-9]{16}$'
+        sessionId:
+          type: string
+          format: uuid
+
+    PinVerificationResponse:
+      type: object
+      required:
+        - verified
+        - attemptsRemaining
+      properties:
+        verified:
+          type: boolean
+        attemptsRemaining:
+          type: integer
+          minimum: 0
+          maximum: 3
+        accountLocked:
+          type: boolean
+          default: false
+
+    Error:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          enum: [
+            ACCOUNT_NOT_FOUND,
+            ACCOUNT_LOCKED,
+            INVALID_REQUEST,
+            PIN_VERIFICATION_FAILED,
+            INTERNAL_ERROR
+          ]
+        message:
+          type: string
+        details:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+security:
+  - BearerAuth: []

@@ -1,0 +1,755 @@
+openapi: 3.0.3
+info:
+  title: Audit Service
+  description: Microservice for audit logging and compliance tracking
+  version: 1.0.0
+  contact:
+    name: ATM System Team
+    email: atm-team@bank.com
+
+servers:
+  - url: http://localhost:8083/api/v1
+    description: Development server
+  - url: https://api.bank.com/audit/v1
+    description: Production server
+
+paths:
+  /audit/events:
+    post:
+      summary: Record audit event
+      description: Create a new audit event record
+      operationId: recordAuditEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditEventRequest'
+      responses:
+        '201':
+          description: Audit event recorded successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEvent'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    get:
+      summary: Query audit events
+      description: Retrieve audit events with filtering and pagination
+      operationId: queryAuditEvents
+      parameters:
+        - name: eventType
+          in: query
+          description: Filter by event type
+          schema:
+            type: string
+            enum: [
+              TRANSACTION,
+              SESSION,
+              AUTHENTICATION,
+              SECURITY,
+              SYSTEM
+            ]
+        - name: accountId
+          in: query
+          description: Filter by account ID
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+        - name: terminalId
+          in: query
+          description: Filter by terminal ID
+          schema:
+            type: string
+        - name: startDate
+          in: query
+          description: Start date for event search
+          schema:
+            type: string
+            format: date-time
+        - name: endDate
+          in: query
+          description: End date for event search
+          schema:
+            type: string
+            format: date-time
+        - name: severity
+          in: query
+          description: Filter by severity level
+          schema:
+            type: string
+            enum: [INFO, WARN, ERROR, CRITICAL]
+        - name: limit
+          in: query
+          description: Maximum number of events to return
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+        - name: offset
+          in: query
+          description: Number of events to skip
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Audit events retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventsList'
+        '400':
+          description: Invalid query parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /audit/events/{eventId}:
+    get:
+      summary: Get audit event details
+      description: Retrieve specific audit event by ID
+      operationId: getAuditEvent
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          description: Audit event identifier
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Audit event details retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEvent'
+        '404':
+          description: Audit event not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /audit/transactions:
+    post:
+      summary: Record transaction audit
+      description: Create audit record for financial transaction
+      operationId: recordTransactionAudit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransactionAuditRequest'
+      responses:
+        '201':
+          description: Transaction audit recorded successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionAudit'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    get:
+      summary: Query transaction audits
+      description: Retrieve transaction audit records with filtering
+      operationId: queryTransactionAudits
+      parameters:
+        - name: accountId
+          in: query
+          description: Filter by account ID
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+        - name: transactionId
+          in: query
+          description: Filter by transaction ID
+          schema:
+            type: string
+            format: uuid
+        - name: transactionType
+          in: query
+          description: Filter by transaction type
+          schema:
+            type: string
+            enum: [
+              WITHDRAWAL,
+              DEPOSIT,
+              TRANSFER_DEBIT,
+              TRANSFER_CREDIT,
+              BALANCE_INQUIRY
+            ]
+        - name: status
+          in: query
+          description: Filter by transaction status
+          schema:
+            type: string
+            enum: [SUCCESS, FAILED, PENDING, CANCELLED]
+        - name: startDate
+          in: query
+          description: Start date for transaction search
+          schema:
+            type: string
+            format: date-time
+        - name: endDate
+          in: query
+          description: End date for transaction search
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          description: Maximum number of records to return
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+        - name: offset
+          in: query
+          description: Number of records to skip
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Transaction audits retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionAuditsList'
+
+  /audit/security-events:
+    post:
+      summary: Record security event
+      description: Create audit record for security-related events
+      operationId: recordSecurityEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecurityEventRequest'
+      responses:
+        '201':
+          description: Security event recorded successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityEvent'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    get:
+      summary: Query security events
+      description: Retrieve security audit events for monitoring
+      operationId: querySecurityEvents
+      parameters:
+        - name: eventType
+          in: query
+          description: Filter by security event type
+          schema:
+            type: string
+            enum: [
+              PIN_FAILURE,
+              ACCOUNT_LOCKED,
+              UNAUTHORIZED_ACCESS,
+              FRAUD_DETECTION,
+              SYSTEM_BREACH
+            ]
+        - name: accountId
+          in: query
+          description: Filter by account ID
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+        - name: terminalId
+          in: query
+          description: Filter by terminal ID
+          schema:
+            type: string
+        - name: severity
+          in: query
+          description: Filter by severity level
+          schema:
+            type: string
+            enum: [LOW, MEDIUM, HIGH, CRITICAL]
+        - name: startDate
+          in: query
+          description: Start date for event search
+          schema:
+            type: string
+            format: date-time
+        - name: endDate
+          in: query
+          description: End date for event search
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          description: Maximum number of events to return
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+      responses:
+        '200':
+          description: Security events retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityEventsList'
+
+  /audit/compliance-report:
+    get:
+      summary: Generate compliance report
+      description: Generate audit compliance report for regulatory requirements
+      operationId: generateComplianceReport
+      parameters:
+        - name: reportType
+          in: query
+          required: true
+          description: Type of compliance report
+          schema:
+            type: string
+            enum: [DAILY, WEEKLY, MONTHLY, QUARTERLY, ANNUAL]
+        - name: startDate
+          in: query
+          required: true
+          description: Report start date
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          required: true
+          description: Report end date
+          schema:
+            type: string
+            format: date
+        - name: format
+          in: query
+          description: Report output format
+          schema:
+            type: string
+            enum: [JSON, PDF, CSV]
+            default: JSON
+      responses:
+        '200':
+          description: Compliance report generated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceReport'
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            text/csv:
+              schema:
+                type: string
+
+components:
+  schemas:
+    AuditEventRequest:
+      type: object
+      required:
+        - eventType
+        - severity
+        - message
+      properties:
+        eventType:
+          type: string
+          enum: [TRANSACTION, SESSION, AUTHENTICATION, SECURITY, SYSTEM]
+        severity:
+          type: string
+          enum: [INFO, WARN, ERROR, CRITICAL]
+        message:
+          type: string
+          maxLength: 1000
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        sessionId:
+          type: string
+          format: uuid
+        terminalId:
+          type: string
+        userId:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+
+    AuditEvent:
+      type: object
+      required:
+        - eventId
+        - eventType
+        - severity
+        - message
+        - timestamp
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+          enum: [TRANSACTION, SESSION, AUTHENTICATION, SECURITY, SYSTEM]
+        severity:
+          type: string
+          enum: [INFO, WARN, ERROR, CRITICAL]
+        message:
+          type: string
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        sessionId:
+          type: string
+          format: uuid
+        terminalId:
+          type: string
+        userId:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        nodeId:
+          type: string
+        processId:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+
+    TransactionAuditRequest:
+      type: object
+      required:
+        - transactionId
+        - transactionType
+        - accountId
+        - amount
+        - status
+      properties:
+        transactionId:
+          type: string
+          format: uuid
+        transactionType:
+          type: string
+          enum: [WITHDRAWAL, DEPOSIT, TRANSFER_DEBIT, TRANSFER_CREDIT, BALANCE_INQUIRY]
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        destinationAccountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        amount:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+        balanceAfter:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+        status:
+          type: string
+          enum: [SUCCESS, FAILED, PENDING, CANCELLED]
+        terminalId:
+          type: string
+        sessionId:
+          type: string
+          format: uuid
+        errorCode:
+          type: string
+        errorMessage:
+          type: string
+
+    TransactionAudit:
+      type: object
+      required:
+        - auditId
+        - transactionId
+        - transactionType
+        - accountId
+        - amount
+        - status
+        - timestamp
+      properties:
+        auditId:
+          type: string
+          format: uuid
+        transactionId:
+          type: string
+          format: uuid
+        transactionType:
+          type: string
+          enum: [WITHDRAWAL, DEPOSIT, TRANSFER_DEBIT, TRANSFER_CREDIT, BALANCE_INQUIRY]
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        destinationAccountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        amount:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+        balanceAfter:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+        status:
+          type: string
+          enum: [SUCCESS, FAILED, PENDING, CANCELLED]
+        terminalId:
+          type: string
+        sessionId:
+          type: string
+          format: uuid
+        timestamp:
+          type: string
+          format: date-time
+        nodeId:
+          type: string
+        errorCode:
+          type: string
+        errorMessage:
+          type: string
+
+    SecurityEventRequest:
+      type: object
+      required:
+        - eventType
+        - severity
+        - description
+      properties:
+        eventType:
+          type: string
+          enum: [PIN_FAILURE, ACCOUNT_LOCKED, UNAUTHORIZED_ACCESS, FRAUD_DETECTION, SYSTEM_BREACH]
+        severity:
+          type: string
+          enum: [LOW, MEDIUM, HIGH, CRITICAL]
+        description:
+          type: string
+          maxLength: 1000
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        terminalId:
+          type: string
+        sessionId:
+          type: string
+          format: uuid
+        ipAddress:
+          type: string
+          format: ipv4
+        userAgent:
+          type: string
+        additionalData:
+          type: object
+          additionalProperties: true
+
+    SecurityEvent:
+      type: object
+      required:
+        - eventId
+        - eventType
+        - severity
+        - description
+        - timestamp
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+          enum: [PIN_FAILURE, ACCOUNT_LOCKED, UNAUTHORIZED_ACCESS, FRAUD_DETECTION, SYSTEM_BREACH]
+        severity:
+          type: string
+          enum: [LOW, MEDIUM, HIGH, CRITICAL]
+        description:
+          type: string
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        terminalId:
+          type: string
+        sessionId:
+          type: string
+          format: uuid
+        timestamp:
+          type: string
+          format: date-time
+        ipAddress:
+          type: string
+          format: ipv4
+        userAgent:
+          type: string
+        resolved:
+          type: boolean
+          default: false
+        resolvedAt:
+          type: string
+          format: date-time
+        resolvedBy:
+          type: string
+        additionalData:
+          type: object
+          additionalProperties: true
+
+    AuditEventsList:
+      type: object
+      required:
+        - events
+        - pagination
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    TransactionAuditsList:
+      type: object
+      required:
+        - transactions
+        - pagination
+      properties:
+        transactions:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransactionAudit'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    SecurityEventsList:
+      type: object
+      required:
+        - events
+        - pagination
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecurityEvent'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    ComplianceReport:
+      type: object
+      required:
+        - reportId
+        - reportType
+        - period
+        - generatedAt
+        - summary
+      properties:
+        reportId:
+          type: string
+          format: uuid
+        reportType:
+          type: string
+          enum: [DAILY, WEEKLY, MONTHLY, QUARTERLY, ANNUAL]
+        period:
+          type: object
+          properties:
+            startDate:
+              type: string
+              format: date
+            endDate:
+              type: string
+              format: date
+        generatedAt:
+          type: string
+          format: date-time
+        summary:
+          type: object
+          properties:
+            totalTransactions:
+              type: integer
+            totalAmount:
+              type: number
+              format: decimal
+            successfulTransactions:
+              type: integer
+            failedTransactions:
+              type: integer
+            securityEvents:
+              type: integer
+            criticalEvents:
+              type: integer
+        details:
+          type: object
+          additionalProperties: true
+
+    Pagination:
+      type: object
+      required:
+        - total
+        - limit
+        - offset
+      properties:
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+        hasMore:
+          type: boolean
+
+    Error:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          enum: [
+            INVALID_REQUEST,
+            EVENT_NOT_FOUND,
+            UNAUTHORIZED,
+            FORBIDDEN,
+            INTERNAL_ERROR
+          ]
+        message:
+          type: string
+        details:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+security:
+  - BearerAuth: []

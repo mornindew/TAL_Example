@@ -1,0 +1,489 @@
+openapi: 3.0.3
+info:
+  title: Session Service
+  description: Microservice for managing ATM session lifecycle and state
+  version: 1.0.0
+  contact:
+    name: ATM System Team
+    email: atm-team@bank.com
+
+servers:
+  - url: http://localhost:8082/api/v1
+    description: Development server
+  - url: https://api.bank.com/sessions/v1
+    description: Production server
+
+paths:
+  /sessions:
+    post:
+      summary: Create new ATM session
+      description: Initialize a new ATM session for card insertion
+      operationId: createSession
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionCreateRequest'
+      responses:
+        '201':
+          description: Session created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /sessions/{sessionId}:
+    get:
+      summary: Get session details
+      description: Retrieve current session state and information
+      operationId: getSession
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          description: Session identifier
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Session details retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '404':
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    delete:
+      summary: End ATM session
+      description: Terminate the session and clean up resources
+      operationId: endSession
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          description: Session identifier
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Session ended successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionEndResponse'
+        '404':
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /sessions/{sessionId}/authenticate:
+    post:
+      summary: Authenticate session with PIN
+      description: Verify PIN and advance session to authenticated state
+      operationId: authenticateSession
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          description: Session identifier
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthenticationRequest'
+      responses:
+        '200':
+          description: Authentication successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthenticationResponse'
+        '401':
+          description: Authentication failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthenticationResponse'
+        '423':
+          description: Account locked due to too many failed attempts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /sessions/{sessionId}/state:
+    put:
+      summary: Update session state
+      description: Advance session to next state in the ATM workflow
+      operationId: updateSessionState
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          description: Session identifier
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StateUpdateRequest'
+      responses:
+        '200':
+          description: Session state updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          description: Invalid state transition
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /sessions/{sessionId}/transaction:
+    post:
+      summary: Set pending transaction
+      description: Store transaction details for confirmation phase
+      operationId: setPendingTransaction
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          description: Session identifier
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PendingTransactionRequest'
+      responses:
+        '200':
+          description: Pending transaction set successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          description: Invalid transaction data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /sessions/active:
+    get:
+      summary: Get active sessions
+      description: Retrieve list of currently active sessions (admin endpoint)
+      operationId: getActiveSessions
+      parameters:
+        - name: terminalId
+          in: query
+          description: Filter by terminal ID
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Maximum number of sessions to return
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Active sessions retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActiveSessionsList'
+
+components:
+  schemas:
+    SessionCreateRequest:
+      type: object
+      required:
+        - terminalId
+        - accountId
+      properties:
+        terminalId:
+          type: string
+          example: 'ATM-001'
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+          example: 'ACC-1004'
+        cardData:
+          type: object
+          properties:
+            cardType:
+              type: string
+              enum: [MAGNETIC, EMV_CHIP, CONTACTLESS]
+            expiryMonth:
+              type: integer
+              minimum: 1
+              maximum: 12
+            expiryYear:
+              type: integer
+              minimum: 2024
+              maximum: 2034
+
+    Session:
+      type: object
+      required:
+        - sessionId
+        - accountId
+        - state
+        - terminalId
+        - createdAt
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        state:
+          type: string
+          enum: [
+            IDLE,
+            CARD_READ,
+            PIN_ENTRY,
+            AUTHENTICATED,
+            TRANSACTION_SELECT,
+            TRANSACTION_AMOUNT,
+            TRANSACTION_CONFIRM,
+            RECEIPT,
+            SESSION_END
+          ]
+        terminalId:
+          type: string
+        pinAttempts:
+          type: integer
+          minimum: 0
+          maximum: 3
+        pendingTransaction:
+          $ref: '#/components/schemas/PendingTransaction'
+        createdAt:
+          type: string
+          format: date-time
+        lastActivity:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        flags:
+          type: object
+          properties:
+            authenticated:
+              type: boolean
+            cardEjected:
+              type: boolean
+            receiptPrinted:
+              type: boolean
+
+    AuthenticationRequest:
+      type: object
+      required:
+        - pinBlock
+      properties:
+        pinBlock:
+          type: string
+          description: ISO-0 encrypted PIN block
+          pattern: '^[A-F0-9]{16}$'
+
+    AuthenticationResponse:
+      type: object
+      required:
+        - authenticated
+        - attemptsRemaining
+      properties:
+        authenticated:
+          type: boolean
+        attemptsRemaining:
+          type: integer
+          minimum: 0
+          maximum: 3
+        accountLocked:
+          type: boolean
+          default: false
+        sessionId:
+          type: string
+          format: uuid
+        message:
+          type: string
+
+    StateUpdateRequest:
+      type: object
+      required:
+        - newState
+      properties:
+        newState:
+          type: string
+          enum: [
+            IDLE,
+            CARD_READ,
+            PIN_ENTRY,
+            AUTHENTICATED,
+            TRANSACTION_SELECT,
+            TRANSACTION_AMOUNT,
+            TRANSACTION_CONFIRM,
+            RECEIPT,
+            SESSION_END
+          ]
+        metadata:
+          type: object
+          additionalProperties: true
+
+    PendingTransactionRequest:
+      type: object
+      required:
+        - type
+        - amount
+      properties:
+        type:
+          type: string
+          enum: [WITHDRAWAL, DEPOSIT, TRANSFER, BALANCE_INQUIRY]
+        amount:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+        destinationAccountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+          description: Required for transfer transactions
+        description:
+          type: string
+          maxLength: 255
+
+    PendingTransaction:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [WITHDRAWAL, DEPOSIT, TRANSFER, BALANCE_INQUIRY]
+        amount:
+          type: number
+          format: decimal
+          multipleOf: 0.01
+        destinationAccountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        description:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    SessionEndResponse:
+      type: object
+      required:
+        - sessionId
+        - ended
+        - endedAt
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        ended:
+          type: boolean
+        endedAt:
+          type: string
+          format: date-time
+        duration:
+          type: integer
+          description: Session duration in seconds
+        transactionsCompleted:
+          type: integer
+
+    ActiveSessionsList:
+      type: object
+      required:
+        - sessions
+        - total
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Session'
+        total:
+          type: integer
+        pagination:
+          type: object
+          properties:
+            limit:
+              type: integer
+            offset:
+              type: integer
+            hasMore:
+              type: boolean
+
+    Error:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          enum: [
+            SESSION_NOT_FOUND,
+            SESSION_EXPIRED,
+            INVALID_STATE_TRANSITION,
+            AUTHENTICATION_FAILED,
+            ACCOUNT_LOCKED,
+            INVALID_REQUEST,
+            INTERNAL_ERROR
+          ]
+        message:
+          type: string
+        details:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        sessionId:
+          type: string
+          format: uuid
+
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+security:
+  - BearerAuth: []

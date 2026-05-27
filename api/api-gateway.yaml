@@ -1,0 +1,226 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-gateway-config
+  namespace: atm-system
+data:
+  gateway.yaml: |
+    # API Gateway Configuration for ATM Microservices
+    
+    server:
+      port: 8080
+      host: 0.0.0.0
+    
+    cors:
+      enabled: true
+      allowedOrigins:
+        - "https://atm.bank.com"
+        - "https://admin.bank.com"
+      allowedMethods:
+        - GET
+        - POST
+        - PUT
+        - DELETE
+        - OPTIONS
+      allowedHeaders:
+        - Authorization
+        - Content-Type
+        - X-Request-ID
+        - X-Terminal-ID
+    
+    security:
+      jwt:
+        secret: "${JWT_SECRET}"
+        issuer: "atm-system"
+        audience: "atm-services"
+        expiration: 3600
+      
+      rateLimit:
+        enabled: true
+        requests: 100
+        window: 60  # seconds
+        
+      authentication:
+        required: true
+        excludePaths:
+          - "/health"
+          - "/metrics"
+          - "/api/v1/sessions"  # Session creation doesn't require auth
+    
+    routes:
+      # Account Service Routes
+      - path: "/api/v1/accounts/**"
+        service: "account-service"
+        upstream: "http://account-service:8080"
+        methods: ["GET", "PUT", "POST"]
+        timeout: 30s
+        retries: 3
+        circuitBreaker:
+          enabled: true
+          threshold: 5
+          timeout: 60s
+        rateLimit:
+          requests: 50
+          window: 60
+      
+      # Transaction Service Routes  
+      - path: "/api/v1/transactions/**"
+        service: "transaction-service"
+        upstream: "http://transaction-service:8081"
+        methods: ["GET", "POST"]
+        timeout: 45s
+        retries: 2
+        circuitBreaker:
+          enabled: true
+          threshold: 3
+          timeout: 120s
+        rateLimit:
+          requests: 30
+          window: 60
+      
+      # Session Service Routes
+      - path: "/api/v1/sessions/**"
+        service: "session-service"
+        upstream: "http://session-service:8082"
+        methods: ["GET", "POST", "PUT", "DELETE"]
+        timeout: 30s
+        retries: 3
+        circuitBreaker:
+          enabled: true
+          threshold: 5
+          timeout: 60s
+        rateLimit:
+          requests: 100
+          window: 60
+      
+      # Audit Service Routes
+      - path: "/api/v1/audit/**"
+        service: "audit-service"
+        upstream: "http://audit-service:8083"
+        methods: ["GET", "POST"]
+        timeout: 60s
+        retries: 2
+        circuitBreaker:
+          enabled: true
+          threshold: 10
+          timeout: 30s
+        rateLimit:
+          requests: 200
+          window: 60
+        authentication:
+          required: true
+          roles: ["admin", "auditor"]
+    
+    middleware:
+      - name: "request-id"
+        enabled: true
+        config:
+          header: "X-Request-ID"
+      
+      - name: "logging"
+        enabled: true
+        config:
+          level: "info"
+          format: "json"
+          includeBody: false
+      
+      - name: "metrics"
+        enabled: true
+        config:
+          path: "/metrics"
+          namespace: "atm_gateway"
+      
+      - name: "health-check"
+        enabled: true
+        config:
+          path: "/health"
+          checks:
+            - name: "account-service"
+              url: "http://account-service:8080/health"
+              timeout: 5s
+            - name: "transaction-service"
+              url: "http://transaction-service:8081/health"
+              timeout: 5s
+            - name: "session-service"
+              url: "http://session-service:8082/health"
+              timeout: 5s
+            - name: "audit-service"
+              url: "http://audit-service:8083/health"
+              timeout: 5s
+      
+      - name: "request-validation"
+        enabled: true
+        config:
+          maxBodySize: "1MB"
+          validateHeaders: true
+          validateParams: true
+      
+      - name: "response-transformation"
+        enabled: true
+        config:
+          addHeaders:
+            X-API-Version: "v1"
+            X-Service-Name: "atm-gateway"
+          removeHeaders:
+            - "X-Internal-Token"
+    
+    loadBalancing:
+      strategy: "round_robin"  # round_robin, least_connections, ip_hash
+      healthCheck:
+        enabled: true
+        interval: 30s
+        timeout: 5s
+        unhealthyThreshold: 3
+        healthyThreshold: 2
+    
+    caching:
+      enabled: true
+      redis:
+        host: "redis-cluster"
+        port: 6379
+        database: 0
+        password: "${REDIS_PASSWORD}"
+      rules:
+        - path: "/api/v1/accounts/*/balance"
+          ttl: 30s
+          methods: ["GET"]
+        - path: "/api/v1/accounts/*"
+          ttl: 300s
+          methods: ["GET"]
+          excludeHeaders: ["Authorization"]
+    
+    monitoring:
+      enabled: true
+      prometheus:
+        enabled: true
+        path: "/metrics"
+      jaeger:
+        enabled: true
+        endpoint: "http://jaeger-collector:14268/api/traces"
+        serviceName: "atm-gateway"
+      
+    logging:
+      level: "info"
+      format: "json"
+      output: "stdout"
+      fields:
+        service: "atm-gateway"
+        version: "1.0.0"
+    
+    # Service Discovery Configuration
+    discovery:
+      type: "kubernetes"  # kubernetes, consul, etcd
+      kubernetes:
+        namespace: "atm-system"
+        labelSelector: "app.kubernetes.io/part-of=atm-system"
+    
+    # SSL/TLS Configuration
+    tls:
+      enabled: true
+      certFile: "/etc/ssl/certs/gateway.crt"
+      keyFile: "/etc/ssl/private/gateway.key"
+      minVersion: "1.2"
+      cipherSuites:
+        - "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"
+        - "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305"
+        - "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"
