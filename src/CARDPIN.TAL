@@ -1,0 +1,227 @@
+?SECTION CARDPIN
+!===========================================================================
+! CARDPIN.TAL
+!
+! Card reader interface and PIN entry handler.
+!
+! On a physical NonStop ATM deployment this module communicates with the
+! card reader hardware driver via a Guardian device file (e.g. $ZCARD).
+! The card reader sends magnetic-stripe / EMV chip data as a formatted
+! message over a PATHWAY or SERVERCLASS request.
+!
+! PIN entry is handled by the EPP (Encrypted PIN Pad) hardware.  The EPP
+! encrypts the PIN under a working key derived from the HSM master key and
+! returns an ISO-0 PIN block — the plaintext PIN never passes through the
+! application CPU.
+!
+! For this implementation, card data arrives as a structured
+! PATHSEND message from the terminal controller process.
+!
+! Compile unit:  TAL /IN CARDPIN, OUT $SYSTEM.ATMSYS.CARDPIN/
+!===========================================================================
+
+?SOURCE $SYSTEM.ATMSYS.ATMDEF
+
+
+!---------------------------------------------------------------------------
+! STRUCT: card_data_msg
+!
+! Message structure received from the card reader / terminal controller
+! via PATHSEND.  The terminal controller decodes the magnetic stripe
+! track-2 data and EMV chip response before forwarding this struct.
+!---------------------------------------------------------------------------
+STRUCT card_data_msg;
+BEGIN
+  STRING   acct_id[0:7];        ! Primary account number (8 ASCII bytes)
+  STRING   card_holder[0:29];   ! Cardholder name from track-1
+  INT      card_type;           ! 0=magnetic  1=EMV chip  2=contactless
+  INT      expiry_month;        ! Card expiry month (1-12)
+  INT      expiry_year;         ! Card expiry year  (e.g. 2027)
+  INT      service_code;        ! Track-2 service code
+  INT      filler[0:2];         ! Pad to word boundary
+END;  ! card_data_msg  (48 bytes)
+
+
+!---------------------------------------------------------------------------
+! STRUCT: pin_entry_msg
+!
+! Message received from the EPP (Encrypted PIN Pad) hardware driver.
+! pin_block is the ISO-0 encrypted PIN block; the application passes it
+! directly to VERIFY_PIN / HSM without decryption.
+!---------------------------------------------------------------------------
+STRUCT pin_entry_msg;
+BEGIN
+  STRING   pin_block[0:7];      ! 8-byte ISO-0 PIN block from EPP
+  INT      pin_len;             ! Number of digits entered (always 4 for demo)
+  INT      epp_status;          ! 0=OK  1=timeout  2=cancel  3=tamper
+END;  ! pin_entry_msg  (12 bytes)
+
+
+!---------------------------------------------------------------------------
+! PROC PROCESS_CARD_INSERT
+!
+! Called when the ATM terminal controller sends a card-inserted event.
+! Validates the card data, looks up the account record, and sets session
+! state to STATE_PIN_ENTRY if the card is valid.
+!
+! Parameters:
+!   .card_msg   STRUCT card_data_msg [IN]   Card data from terminal controller
+!   .status     INT                  [OUT]  STATUS_SUCCESS | STATUS_ERR_NOT_FOUND
+!---------------------------------------------------------------------------
+PROC PROCESS_CARD_INSERT(.card_msg, .status) PUBLIC;
+  STRUCT .card_msg (* = card_data_msg);
+  INT    .status;
+BEGIN
+  STRUCT acct_buf (* = account_rec);
+  INT    db_status;
+
+  ! Verify the account exists in the Enscribe database
+  CALL READ_ACCOUNT_RECORD(.card_msg.acct_id, acct_buf, db_status);
+
+  IF db_status <> STATUS_SUCCESS THEN
+  BEGIN
+    CALL LOG_WARN("CARD INSERT: account not found in database", 41);
+    .status := STATUS_ERR_NOT_FOUND;
+    RETURN;
+  END;
+
+  ! Check account is not closed or hard-locked
+  IF acct_buf.acct_status = 3 THEN  ! CLOSED
+  BEGIN
+    CALL LOG_WARN("CARD INSERT: account is closed", 29);
+    .status := STATUS_ERR_ACCT_LOCKED;
+    RETURN;
+  END;
+
+  ! Store account ID in session and advance state
+  CALL SET_SESSION_ACCOUNT(.card_msg.acct_id);
+  CALL ADVANCE_SESSION_STATE(STATE_PIN_ENTRY);
+  CALL LOG_SESSION_START(.card_msg.acct_id, g_terminal_id);
+
+  .status := STATUS_SUCCESS;
+END;  ! PROC PROCESS_CARD_INSERT
+
+
+!---------------------------------------------------------------------------
+! PROC PROCESS_PIN_ENTRY
+!
+! Called when the EPP reports that the cardholder has completed PIN entry.
+! Passes the PIN block to VERIFY_PIN.  On MAX_PIN_ATTEMPTS failures,
+! locks the account and logs a security event.
+!
+! Parameters:
+!   .pin_msg    STRUCT pin_entry_msg [IN]   PIN entry result from EPP
+!   .status     INT                  [OUT]  STATUS_SUCCESS |
+!                                           STATUS_ERR_PIN_FAIL |
+!                                           STATUS_ERR_ACCT_LOCKED
+!---------------------------------------------------------------------------
+PROC PROCESS_PIN_ENTRY(.pin_msg, .status) PUBLIC;
+  STRUCT .pin_msg (* = pin_entry_msg);
+  INT    .status;
+BEGIN
+  INT    verify_status;
+  INT    new_attempt_count;
+
+  ! EPP hardware error — eject card
+  IF .pin_msg.epp_status <> 0 THEN
+  BEGIN
+    CALL LOG_WARN("PIN ENTRY: EPP reported hardware error", 37);
+    .status := STATUS_ERR_TXN_ABORT;
+    RETURN;
+  END;
+
+  ! Verify the encrypted PIN block against the stored PIN
+  CALL VERIFY_PIN(g_session.acct_id,
+                  .pin_msg.pin_block,
+                  verify_status);
+
+  IF verify_status = STATUS_SUCCESS THEN
+  BEGIN
+    CALL RESET_PIN_ATTEMPTS;
+    CALL ADVANCE_SESSION_STATE(STATE_AUTHED);
+    .status := STATUS_SUCCESS;
+    RETURN;
+  END;
+
+  ! PIN verification failed
+  CALL INCREMENT_PIN_ATTEMPTS(new_attempt_count);
+  CALL LOG_PIN_FAILURE(g_session.acct_id, new_attempt_count);
+
+  IF new_attempt_count >= MAX_PIN_ATTEMPTS THEN
+  BEGIN
+    ! Lock the account in the Enscribe record
+    CALL LOCK_ACCOUNT(g_session.acct_id);
+    CALL LOG_ACCOUNT_LOCKED(g_session.acct_id);
+    .status := STATUS_ERR_ACCT_LOCKED;
+    RETURN;
+  END;
+
+  .status := STATUS_ERR_PIN_FAIL;
+END;  ! PROC PROCESS_PIN_ENTRY
+
+
+!---------------------------------------------------------------------------
+! PROC LOCK_ACCOUNT
+!
+! Sets acct_status = 2 (LOCKED) on the account Enscribe record.
+! Wrapped in its own TMF transaction.
+!
+! Parameters:
+!   acct_id   STRING [IN]  Account to lock
+!---------------------------------------------------------------------------
+PROC LOCK_ACCOUNT(acct_id) PUBLIC;
+  STRING acct_id[0:7];
+BEGIN
+  STRUCT acct_buf (* = account_rec);
+  INT    db_status;
+  INT    tmf_status;
+
+  CALL BEGIN_TMF_TRANSACTION(tmf_status);
+  IF tmf_status <> STATUS_SUCCESS THEN RETURN;
+
+  CALL READ_ACCOUNT_FOR_UPDATE(acct_id, acct_buf, db_status);
+  IF db_status <> STATUS_SUCCESS THEN
+  BEGIN
+    CALL ABORT_TMF_TRANSACTION;
+    RETURN;
+  END;
+
+  acct_buf.acct_status  := 2;   ! LOCKED
+  acct_buf.pin_attempts := MAX_PIN_ATTEMPTS;
+
+  CALL UPDATE_ACCOUNT_RECORD(acct_buf, db_status);
+  IF db_status <> STATUS_SUCCESS THEN
+  BEGIN
+    CALL ABORT_TMF_TRANSACTION;
+    RETURN;
+  END;
+
+  CALL COMMIT_TMF_TRANSACTION(tmf_status);
+END;  ! PROC LOCK_ACCOUNT
+
+
+!---------------------------------------------------------------------------
+! PROC EJECT_CARD
+!
+! Sends a card-eject command to the terminal controller via PATHSEND.
+! Called at the end of every session (normal or abnormal).
+!---------------------------------------------------------------------------
+PROC EJECT_CARD PUBLIC;
+BEGIN
+  INT  pathsend_status;
+  INT  reply_buf;
+  INT  reply_len;
+
+  ! In production: CALL PATHSEND to the terminal controller server class,
+  ! passing an EJECT_CARD command code.
+  !
+  ! CALL PATHSEND($TCONTROL,
+  !               CMD_EJECT_CARD,
+  !               2,              ! request length (INT = 2 bytes)
+  !               reply_buf,
+  !               2,
+  !               reply_len,
+  !               pathsend_status);
+
+  CALL LOG_INFO("CARD EJECTED", 12);
+END;  ! PROC EJECT_CARD

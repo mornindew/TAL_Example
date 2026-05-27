@@ -1,0 +1,468 @@
+?SECTION TRANSACT
+!===========================================================================
+! TRANSACT.TAL
+!
+! Core banking transaction PROCs.
+!
+! Every mutating PROC follows the NonStop TMF ACID pattern:
+!
+!   CALL BEGIN_TMF_TRANSACTION(error_code);
+!   IF error_code <> 0 THEN ... RETURN; END;
+!
+!   CALL READ_ACCOUNT_FOR_UPDATE(acct_id, acct_rec, db_status);
+!   IF db_status <> STATUS_SUCCESS THEN
+!     CALL ABORT_TMF_TRANSACTION;
+!     .status := db_status;
+!     RETURN;
+!   END;
+!
+!   ! ... mutate acct_rec fields ...
+!
+!   CALL UPDATE_ACCOUNT_RECORD(acct_rec, db_status);
+!   IF db_status <> STATUS_SUCCESS THEN
+!     CALL ABORT_TMF_TRANSACTION;
+!     .status := db_status;
+!     RETURN;
+!   END;
+!
+!   CALL COMMIT_TMF_TRANSACTION(error_code);
+!   .status := error_code;
+!
+! Compile unit:  TAL /IN TRANSACT, OUT $SYSTEM.ATMSYS.TRANSACT/
+!===========================================================================
+
+?SOURCE $SYSTEM.ATMSYS.ATMDEF
+
+
+!---------------------------------------------------------------------------
+! PROC VERIFY_PIN
+!
+! Validates the entered PIN against the PIN block stored in the account
+! record.  In production the comparison is performed inside the HSM
+! (Hardware Security Module) via TANDEM_HSM_VERIFY_PIN; the plaintext
+! PIN never leaves the HSM boundary.
+!
+! Here we perform a direct byte comparison for demonstration purposes.
+!
+! Parameters:
+!   acct_id      STRING [IN]   8-byte account identifier
+!   entered_pin  STRING [IN]   4-byte ASCII PIN entered by cardholder
+!   .status      INT    [OUT]  STATUS_SUCCESS | STATUS_ERR_PIN_FAIL |
+!                              STATUS_ERR_NOT_FOUND
+!---------------------------------------------------------------------------
+PROC VERIFY_PIN(acct_id, entered_pin, .status) PUBLIC;
+  STRING acct_id[0:7];
+  STRING entered_pin[0:3];
+  INT    .status;
+BEGIN
+  STRUCT acct_buf (* = account_rec);
+  INT    db_status;
+  INT    i;
+  INT    match;
+
+  ! Read the account record (no lock needed — read-only operation)
+  CALL READ_ACCOUNT_RECORD(acct_id, acct_buf, db_status);
+
+  IF db_status <> STATUS_SUCCESS THEN
+  BEGIN
+    .status := STATUS_ERR_NOT_FOUND;
+    RETURN;
+  END;
+
+  ! Check for already-locked account
+  IF acct_buf.acct_status = 2 THEN
+  BEGIN
+    .status := STATUS_ERR_ACCT_LOCKED;
+    RETURN;
+  END;
+
+  ! Compare entered PIN against stored PIN block (4 bytes)
+  ! Production: replace with HSM call:
+  !   CALL TANDEM_HSM_VERIFY_PIN(entered_pin, acct_buf.pin_block, match);
+  match := TRUE;
+  FOR i := 0 TO 3 DO
+  BEGIN
+    IF entered_pin[i] <> acct_buf.pin_block[i] THEN
+      match := FALSE;
+  END;
+
+  .status := IF match THEN STATUS_SUCCESS ELSE STATUS_ERR_PIN_FAIL;
+END;  ! PROC VERIFY_PIN
+
+
+!---------------------------------------------------------------------------
+! PROC DEBIT_ACCOUNT
+!
+! Withdraws a specified amount from an account.
+! Enforces:
+!   - Amount > 0
+!   - Amount <= LIMIT_WITHDRAWAL_MAX
+!   - Amount <= account available balance
+!
+! The entire operation (read-lock, update, audit write) executes within
+! a single TMF transaction for ACID guarantees.
+!
+! Parameters:
+!   acct_id      STRING   [IN]   8-byte account to debit
+!   amount       FIXED(2) [IN]   Amount to withdraw (in cents)
+!   .new_balance FIXED(2) [OUT]  Updated balance on SUCCESS
+!   .status      INT      [OUT]  STATUS_* result code
+!---------------------------------------------------------------------------
+PROC DEBIT_ACCOUNT(acct_id, amount, .new_balance, .status) PUBLIC;
+  STRING   acct_id[0:7];
+  FIXED(2) amount;
+  FIXED(2) .new_balance;
+  INT      .status;
+BEGIN
+  STRUCT acct_buf (* = account_rec);
+  STRUCT arec     (* = audit_rec);
+  INT    db_status;
+  INT    tmf_status;
+
+  ! ---- Input validation (before opening TMF transaction) ----
+  IF amount <= 0 THEN
+  BEGIN
+    CALL LOG_WARN("DEBIT rejected: invalid amount", 29);
+    .status := STATUS_ERR_INVALID_AMT;
+    RETURN;
+  END;
+
+  IF amount > LIMIT_WITHDRAWAL_MAX THEN
+  BEGIN
+    CALL LOG_WARN("DEBIT rejected: exceeds withdrawal limit", 38);
+    .status := STATUS_ERR_LIMIT_EXCEED;
+    RETURN;
+  END;
+
+  ! ---- Open TMF transaction ----
+  CALL BEGIN_TMF_TRANSACTION(tmf_status);
+  IF tmf_status <> STATUS_SUCCESS THEN
+  BEGIN
+    .status := STATUS_ERR_TMF;
+    RETURN;
+  END;
+
+  ! ---- Read account record with lock ----
+  CALL READ_ACCOUNT_FOR_UPDATE(acct_id, acct_buf, db_status);
+  IF db_status <> STATUS_SUCCESS THEN
+  BEGIN
+    CALL ABORT_TMF_TRANSACTION;
+    CALL LOG_TXN_ABORT(db_status, acct_id);
+    .status := db_status;
+    RETURN;
+  END;
+
+  ! ---- Check available funds ----
+  IF amount > acct_buf.available_bal THEN
+  BEGIN
+    CALL ABORT_TMF_TRANSACTION;
+    CALL LOG_TXN_ABORT(STATUS_ERR_INSUFF_FUNDS, acct_id);
+    .status := STATUS_ERR_INSUFF_FUNDS;
+    RETURN;
+  END;
+
+  ! ---- Mutate record fields ----
+  acct_buf.balance       := acct_buf.balance       - amount;
+  acct_buf.available_bal := acct_buf.available_bal - amount;
+
+  ! ---- Write updated record ----
+  CALL UPDATE_ACCOUNT_RECORD(acct_buf, db_status);
+  IF db_status <> STATUS_SUCCESS THEN
+  BEGIN
+    CALL ABORT_TMF_TRANSACTION;
+    CALL LOG_TXN_ABORT(db_status, acct_id);
+    .status := db_status;
+    RETURN;
+  END;
+
+  ! ---- Write audit record (inside same TMF transaction) ----
+  CALL BUILD_AUDIT_REC(TXN_WITHDRAWAL,
+                       acct_id,
+                       "        ",
+                       amount,
+                       acct_buf.balance,
+                       STATUS_SUCCESS,
+                       arec);
+  CALL WRITE_AUDIT_RECORD(arec, db_status);
+
+  ! ---- Commit ----
+  CALL COMMIT_TMF_TRANSACTION(tmf_status);
+  IF tmf_status <> STATUS_SUCCESS THEN
+  BEGIN
+    .status := STATUS_ERR_TMF;
+    RETURN;
+  END;
+
+  CALL LOG_TXN_COMMIT(TXN_WITHDRAWAL, acct_id, amount, acct_buf.balance);
+
+  .new_balance := acct_buf.balance;
+  .status      := STATUS_SUCCESS;
+END;  ! PROC DEBIT_ACCOUNT
+
+
+!---------------------------------------------------------------------------
+! PROC CREDIT_ACCOUNT
+!
+! Deposits a specified amount into an account.
+! Enforces:
+!   - Amount > 0
+!   - Amount <= LIMIT_DEPOSIT_MAX
+!
+! Parameters:
+!   acct_id      STRING   [IN]   8-byte account to credit
+!   amount       FIXED(2) [IN]   Amount to deposit (in cents)
+!   .new_balance FIXED(2) [OUT]  Updated balance on SUCCESS
+!   .status      INT      [OUT]  STATUS_* result code
+!---------------------------------------------------------------------------
+PROC CREDIT_ACCOUNT(acct_id, amount, .new_balance, .status) PUBLIC;
+  STRING   acct_id[0:7];
+  FIXED(2) amount;
+  FIXED(2) .new_balance;
+  INT      .status;
+BEGIN
+  STRUCT acct_buf (* = account_rec);
+  STRUCT arec     (* = audit_rec);
+  INT    db_status;
+  INT    tmf_status;
+
+  IF amount <= 0 THEN
+  BEGIN
+    CALL LOG_WARN("CREDIT rejected: invalid amount", 30);
+    .status := STATUS_ERR_INVALID_AMT;
+    RETURN;
+  END;
+
+  IF amount > LIMIT_DEPOSIT_MAX THEN
+  BEGIN
+    CALL LOG_WARN("CREDIT rejected: exceeds deposit limit", 37);
+    .status := STATUS_ERR_LIMIT_EXCEED;
+    RETURN;
+  END;
+
+  CALL BEGIN_TMF_TRANSACTION(tmf_status);
+  IF tmf_status <> STATUS_SUCCESS THEN
+  BEGIN
+    .status := STATUS_ERR_TMF;
+    RETURN;
+  END;
+
+  CALL READ_ACCOUNT_FOR_UPDATE(acct_id, acct_buf, db_status);
+  IF db_status <> STATUS_SUCCESS THEN
+  BEGIN
+    CALL ABORT_TMF_TRANSACTION;
+    CALL LOG_TXN_ABORT(db_status, acct_id);
+    .status := db_status;
+    RETURN;
+  END;
+
+  acct_buf.balance       := acct_buf.balance       + amount;
+  acct_buf.available_bal := acct_buf.available_bal + amount;
+
+  CALL UPDATE_ACCOUNT_RECORD(acct_buf, db_status);
+  IF db_status <> STATUS_SUCCESS THEN
+  BEGIN
+    CALL ABORT_TMF_TRANSACTION;
+    CALL LOG_TXN_ABORT(db_status, acct_id);
+    .status := db_status;
+    RETURN;
+  END;
+
+  CALL BUILD_AUDIT_REC(TXN_DEPOSIT,
+                       acct_id,
+                       "        ",
+                       amount,
+                       acct_buf.balance,
+                       STATUS_SUCCESS,
+                       arec);
+  CALL WRITE_AUDIT_RECORD(arec, db_status);
+
+  CALL COMMIT_TMF_TRANSACTION(tmf_status);
+  IF tmf_status <> STATUS_SUCCESS THEN
+  BEGIN
+    .status := STATUS_ERR_TMF;
+    RETURN;
+  END;
+
+  CALL LOG_TXN_COMMIT(TXN_DEPOSIT, acct_id, amount, acct_buf.balance);
+
+  .new_balance := acct_buf.balance;
+  .status      := STATUS_SUCCESS;
+END;  ! PROC CREDIT_ACCOUNT
+
+
+!---------------------------------------------------------------------------
+! PROC TRANSFER_FUNDS
+!
+! Atomic inter-account transfer.  Both the debit of the source account
+! and the credit of the destination account execute within a SINGLE
+! TMF transaction.  If either update fails, ABORTTRANSACTION rolls back
+! both Enscribe writes.
+!
+! Parameters:
+!   src_acct_id  STRING   [IN]   Source account (8 bytes)
+!   dst_acct_id  STRING   [IN]   Destination account (8 bytes)
+!   amount       FIXED(2) [IN]   Amount to transfer (in cents)
+!   .new_balance FIXED(2) [OUT]  Source account balance after SUCCESS
+!   .status      INT      [OUT]  STATUS_* result code
+!---------------------------------------------------------------------------
+PROC TRANSFER_FUNDS(src_acct_id, dst_acct_id, amount,
+                    .new_balance, .status) PUBLIC;
+  STRING   src_acct_id[0:7];
+  STRING   dst_acct_id[0:7];
+  FIXED(2) amount;
+  FIXED(2) .new_balance;
+  INT      .status;
+BEGIN
+  STRUCT src_buf (* = account_rec);
+  STRUCT dst_buf (* = account_rec);
+  STRUCT arec_dr (* = audit_rec);
+  STRUCT arec_cr (* = audit_rec);
+  INT    db_status;
+  INT    tmf_status;
+
+  IF amount <= 0 THEN
+  BEGIN
+    .status := STATUS_ERR_INVALID_AMT;
+    RETURN;
+  END;
+
+  IF amount > LIMIT_TRANSFER_MAX THEN
+  BEGIN
+    .status := STATUS_ERR_LIMIT_EXCEED;
+    RETURN;
+  END;
+
+  ! ---- Open ONE TMF transaction covering both account updates ----
+  CALL BEGIN_TMF_TRANSACTION(tmf_status);
+  IF tmf_status <> STATUS_SUCCESS THEN
+  BEGIN
+    .status := STATUS_ERR_TMF;
+    RETURN;
+  END;
+
+  ! ---- Lock source account ----
+  CALL READ_ACCOUNT_FOR_UPDATE(src_acct_id, src_buf, db_status);
+  IF db_status <> STATUS_SUCCESS THEN
+  BEGIN
+    CALL ABORT_TMF_TRANSACTION;
+    CALL LOG_TXN_ABORT(db_status, src_acct_id);
+    .status := db_status;
+    RETURN;
+  END;
+
+  ! ---- Check source funds ----
+  IF amount > src_buf.available_bal THEN
+  BEGIN
+    CALL ABORT_TMF_TRANSACTION;
+    CALL LOG_TXN_ABORT(STATUS_ERR_INSUFF_FUNDS, src_acct_id);
+    .status := STATUS_ERR_INSUFF_FUNDS;
+    RETURN;
+  END;
+
+  ! ---- Lock destination account ----
+  CALL READ_ACCOUNT_FOR_UPDATE(dst_acct_id, dst_buf, db_status);
+  IF db_status <> STATUS_SUCCESS THEN
+  BEGIN
+    CALL ABORT_TMF_TRANSACTION;
+    CALL LOG_TXN_ABORT(db_status, dst_acct_id);
+    .status := db_status;
+    RETURN;
+  END;
+
+  ! ---- Mutate both records ----
+  src_buf.balance       := src_buf.balance       - amount;
+  src_buf.available_bal := src_buf.available_bal - amount;
+
+  dst_buf.balance       := dst_buf.balance       + amount;
+  dst_buf.available_bal := dst_buf.available_bal + amount;
+
+  ! ---- Write source record ----
+  CALL UPDATE_ACCOUNT_RECORD(src_buf, db_status);
+  IF db_status <> STATUS_SUCCESS THEN
+  BEGIN
+    CALL ABORT_TMF_TRANSACTION;
+    CALL LOG_TXN_ABORT(db_status, src_acct_id);
+    .status := db_status;
+    RETURN;
+  END;
+
+  ! ---- Write destination record ----
+  CALL UPDATE_ACCOUNT_RECORD(dst_buf, db_status);
+  IF db_status <> STATUS_SUCCESS THEN
+  BEGIN
+    CALL ABORT_TMF_TRANSACTION;
+    CALL LOG_TXN_ABORT(db_status, dst_acct_id);
+    .status := db_status;
+    RETURN;
+  END;
+
+  ! ---- Write debit-leg audit record ----
+  CALL BUILD_AUDIT_REC(TXN_TRANSFER_DR,
+                       src_acct_id,
+                       dst_acct_id,
+                       amount,
+                       src_buf.balance,
+                       STATUS_SUCCESS,
+                       arec_dr);
+  CALL WRITE_AUDIT_RECORD(arec_dr, db_status);
+
+  ! ---- Write credit-leg audit record ----
+  CALL BUILD_AUDIT_REC(TXN_TRANSFER_CR,
+                       src_acct_id,
+                       dst_acct_id,
+                       amount,
+                       dst_buf.balance,
+                       STATUS_SUCCESS,
+                       arec_cr);
+  CALL WRITE_AUDIT_RECORD(arec_cr, db_status);
+
+  ! ---- Commit — both updates now durable ----
+  CALL COMMIT_TMF_TRANSACTION(tmf_status);
+  IF tmf_status <> STATUS_SUCCESS THEN
+  BEGIN
+    .status := STATUS_ERR_TMF;
+    RETURN;
+  END;
+
+  CALL LOG_TXN_COMMIT(TXN_TRANSFER_DR, src_acct_id, amount, src_buf.balance);
+
+  .new_balance := src_buf.balance;
+  .status      := STATUS_SUCCESS;
+END;  ! PROC TRANSFER_FUNDS
+
+
+!---------------------------------------------------------------------------
+! PROC GET_ACCOUNT_BALANCE
+!
+! Read-only balance inquiry.  No TMF transaction is required because
+! Enscribe key-sequenced reads are consistent at the file level.
+!
+! Parameters:
+!   acct_id      STRING   [IN]   8-byte account identifier
+!   .balance     FIXED(2) [OUT]  Ledger balance on SUCCESS
+!   .available   FIXED(2) [OUT]  Available balance on SUCCESS
+!   .status      INT      [OUT]  STATUS_SUCCESS | STATUS_ERR_NOT_FOUND
+!---------------------------------------------------------------------------
+PROC GET_ACCOUNT_BALANCE(acct_id, .balance, .available, .status) PUBLIC;
+  STRING   acct_id[0:7];
+  FIXED(2) .balance;
+  FIXED(2) .available;
+  INT      .status;
+BEGIN
+  STRUCT acct_buf (* = account_rec);
+  INT    db_status;
+
+  CALL READ_ACCOUNT_RECORD(acct_id, acct_buf, db_status);
+
+  IF db_status <> STATUS_SUCCESS THEN
+  BEGIN
+    .balance   := 0;
+    .available := 0;
+    .status    := STATUS_ERR_NOT_FOUND;
+    RETURN;
+  END;
+
+  .balance   := acct_buf.balance;
+  .available := acct_buf.available_bal;
+  .status    := STATUS_SUCCESS;
+END;  ! PROC GET_ACCOUNT_BALANCE

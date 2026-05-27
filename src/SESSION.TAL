@@ -1,0 +1,245 @@
+?SECTION SESSION
+!===========================================================================
+! SESSION.TAL
+!
+! ATM session state management and TMF transaction lifecycle wrappers.
+!
+! Each ATM terminal connection maps to one session_rec held in the server
+! process data segment.  In a multi-terminal deployment the session array
+! would be indexed by terminal_id (one entry per physical ATM terminal).
+!
+! TMF (Transaction Monitoring Facility) lifecycle:
+!   BEGINTRANSACTION  - opens an ACID transaction context on the NonStop
+!                       kernel; returns a transaction tag used to identify
+!                       the transaction in subsequent TMF calls.
+!   ENDTRANSACTION    - commits all Enscribe updates made since BEGIN.
+!   ABORTTRANSACTION  - rolls back all Enscribe updates made since BEGIN.
+!
+! Compile unit:  TAL /IN SESSION, OUT $SYSTEM.ATMSYS.SESSION/
+!===========================================================================
+
+?SOURCE $SYSTEM.ATMSYS.ATMDEF
+
+!---------------------------------------------------------------------------
+! Process-global session state
+! (In production: STRUCT g_session_table[0:MAX_TERMINALS-1] = session_rec)
+!---------------------------------------------------------------------------
+STRUCT g_session (* = session_rec);    ! Single-terminal demo; one session
+
+!---------------------------------------------------------------------------
+! Process-global terminal identifier
+! Set once at startup from $CMON or process parameter
+!---------------------------------------------------------------------------
+INT g_terminal_id;
+
+
+!---------------------------------------------------------------------------
+! PROC INIT_SESSION
+!
+! Zeroes all fields in g_session and sets STATE_IDLE.
+! Called at process start and after every card eject.
+!---------------------------------------------------------------------------
+PROC INIT_SESSION PUBLIC;
+BEGIN
+  INT i;
+
+  ! Zero the entire session record
+  FOR i := 0 TO (SESSION_REC_LEN / 2) - 1 DO
+    @g_session '&' i * 2 := 0;
+
+  g_session.session_state := STATE_IDLE;
+  g_session.pin_attempts  := 0;
+  g_session.tmf_tag       := 0;
+END;  ! PROC INIT_SESSION
+
+
+!---------------------------------------------------------------------------
+! PROC SET_SESSION_ACCOUNT
+!
+! Records the authenticated account ID and advances state to STATE_CARD_READ.
+!
+! Parameters:
+!   acct_id   STRING [IN]  8-byte account ID from card reader
+!---------------------------------------------------------------------------
+PROC SET_SESSION_ACCOUNT(acct_id) PUBLIC;
+  STRING acct_id[0:7];
+BEGIN
+  CALL MOVL(acct_id, g_session.acct_id, 8);
+  g_session.session_state := STATE_CARD_READ;
+  g_session.pin_attempts  := 0;
+END;  ! PROC SET_SESSION_ACCOUNT
+
+
+!---------------------------------------------------------------------------
+! PROC ADVANCE_SESSION_STATE
+!
+! Moves the session state machine to the next state.
+!
+! Parameters:
+!   new_state   INT [IN]  STATE_* literal
+!---------------------------------------------------------------------------
+PROC ADVANCE_SESSION_STATE(new_state) PUBLIC;
+  INT new_state;
+BEGIN
+  g_session.session_state := new_state;
+END;  ! PROC ADVANCE_SESSION_STATE
+
+
+!---------------------------------------------------------------------------
+! PROC BEGIN_TMF_TRANSACTION
+!
+! Wrapper around the NonStop BEGINTRANSACTION built-in.
+! Stores the returned transaction tag in g_session.tmf_tag.
+!
+! Parameters:
+!   .status   INT [OUT]  STATUS_SUCCESS | STATUS_ERR_TMF
+!---------------------------------------------------------------------------
+PROC BEGIN_TMF_TRANSACTION(.status) PUBLIC;
+  INT .status;
+BEGIN
+  INT error_code;
+  INT tmf_tag_local;
+
+  CALL BEGINTRANSACTION(error_code, tmf_tag_local);
+
+  IF error_code <> 0 THEN
+  BEGIN
+    .status := STATUS_ERR_TMF;
+    RETURN;
+  END;
+
+  g_session.tmf_tag := tmf_tag_local;
+  .status := STATUS_SUCCESS;
+END;  ! PROC BEGIN_TMF_TRANSACTION
+
+
+!---------------------------------------------------------------------------
+! PROC COMMIT_TMF_TRANSACTION
+!
+! Wrapper around ENDTRANSACTION.  Clears the stored TMF tag on success.
+!
+! Parameters:
+!   .status   INT [OUT]  STATUS_SUCCESS | STATUS_ERR_TMF
+!---------------------------------------------------------------------------
+PROC COMMIT_TMF_TRANSACTION(.status) PUBLIC;
+  INT .status;
+BEGIN
+  INT error_code;
+
+  CALL ENDTRANSACTION(error_code);
+
+  g_session.tmf_tag := 0;
+
+  .status := IF error_code = 0 THEN STATUS_SUCCESS
+                               ELSE STATUS_ERR_TMF;
+END;  ! PROC COMMIT_TMF_TRANSACTION
+
+
+!---------------------------------------------------------------------------
+! PROC ABORT_TMF_TRANSACTION
+!
+! Wrapper around ABORTTRANSACTION.  Always clears the TMF tag.
+! Rolls back all Enscribe writes made since BEGINTRANSACTION.
+!---------------------------------------------------------------------------
+PROC ABORT_TMF_TRANSACTION PUBLIC;
+BEGIN
+  CALL ABORTTRANSACTION;
+  g_session.tmf_tag := 0;
+END;  ! PROC ABORT_TMF_TRANSACTION
+
+
+!---------------------------------------------------------------------------
+! PROC INCREMENT_PIN_ATTEMPTS
+!
+! Increments the failed PIN counter for this session.
+! Returns the new count so the caller can check against MAX_PIN_ATTEMPTS.
+!
+! Parameters:
+!   .new_count  INT [OUT]  Updated pin_attempts value
+!---------------------------------------------------------------------------
+PROC INCREMENT_PIN_ATTEMPTS(.new_count) PUBLIC;
+  INT .new_count;
+BEGIN
+  g_session.pin_attempts := g_session.pin_attempts + 1;
+  .new_count := g_session.pin_attempts;
+END;  ! PROC INCREMENT_PIN_ATTEMPTS
+
+
+!---------------------------------------------------------------------------
+! PROC RESET_PIN_ATTEMPTS
+!
+! Clears the PIN failure counter after a successful authentication.
+!---------------------------------------------------------------------------
+PROC RESET_PIN_ATTEMPTS PUBLIC;
+BEGIN
+  g_session.pin_attempts := 0;
+END;  ! PROC RESET_PIN_ATTEMPTS
+
+
+!---------------------------------------------------------------------------
+! PROC SET_PENDING_AMOUNT
+!
+! Stores the entered transaction amount in the session record so it is
+! available to both the confirmation and execution phases.
+!
+! Parameters:
+!   amount    FIXED(2) [IN]  Amount in cents (FIXED(2) scaled)
+!---------------------------------------------------------------------------
+PROC SET_PENDING_AMOUNT(amount) PUBLIC;
+  FIXED(2) amount;
+BEGIN
+  g_session.pending_amount := amount;
+END;  ! PROC SET_PENDING_AMOUNT
+
+
+!---------------------------------------------------------------------------
+! PROC SET_XFER_DESTINATION
+!
+! Records the transfer destination account ID in the session record.
+!
+! Parameters:
+!   dest_acct_id   STRING [IN]  8-byte destination account ID
+!---------------------------------------------------------------------------
+PROC SET_XFER_DESTINATION(dest_acct_id) PUBLIC;
+  STRING dest_acct_id[0:7];
+BEGIN
+  CALL MOVL(dest_acct_id, g_session.xfer_dest, 8);
+END;  ! PROC SET_XFER_DESTINATION
+
+
+!---------------------------------------------------------------------------
+! PROC END_SESSION
+!
+! Terminates the current ATM session:
+!   1. Aborts any open TMF transaction (safety net)
+!   2. Writes a SESSION_END audit record
+!   3. Resets all session state to IDLE
+!
+! Parameters:
+!   .status   INT [OUT]  STATUS_SUCCESS | STATUS_ERR_FILE_IO
+!---------------------------------------------------------------------------
+PROC END_SESSION(.status) PUBLIC;
+  INT .status;
+BEGIN
+  STRUCT arec (* = audit_rec);
+  INT    db_status;
+
+  ! Safety: abort any uncommitted transaction
+  IF g_session.tmf_tag <> 0 THEN
+    CALL ABORT_TMF_TRANSACTION;
+
+  ! Write SESSION_END audit record (outside TMF — best-effort)
+  CALL BUILD_AUDIT_REC(TXN_SESSION_END,
+                       g_session.acct_id,
+                       "        ",       ! no destination
+                       0,                ! no amount
+                       0,                ! no balance
+                       STATUS_SUCCESS,
+                       arec);
+  CALL WRITE_AUDIT_RECORD(arec, db_status);
+
+  ! Re-initialise session state
+  CALL INIT_SESSION;
+
+  .status := STATUS_SUCCESS;
+END;  ! PROC END_SESSION

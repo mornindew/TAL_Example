@@ -1,0 +1,303 @@
+?SECTION DBACCESS
+!===========================================================================
+! DBACCESS.TAL
+!
+! Enscribe database access layer.
+! Provides keyed read/write/update operations against the ACCOUNTS and
+! AUDITLOG key-sequenced Enscribe files.
+!
+! All PROCs return STATUS_* literals defined in ATMDEF.TAL.
+!
+! Compile unit:  TAL /IN DBACCESS, OUT $SYSTEM.ATMSYS.DBACCESS/
+!   (Source ATMDEF first via ?SOURCE directive)
+!
+! NonStop Enscribe file operations used:
+!   FILE_OPEN_          - open a file by Guardian name
+!   FILE_CLOSE_         - close a file
+!   KEYPOSITION         - position to a key for keyed read
+!   READ                - read record at current position
+!   WRITE               - write a new record
+!   WRITEUPDATE         - update record in place (after a locked read)
+!   FILE_GETINFO_       - retrieve I/O error detail
+!===========================================================================
+
+?SOURCE $SYSTEM.ATMSYS.ATMDEF   ! Pull in shared definitions
+
+!---------------------------------------------------------------------------
+! Module-level file numbers (set by PROC OPEN_ACCOUNT_DB)
+! These are process-global — one open file per server process.
+!---------------------------------------------------------------------------
+INT   acct_file_num;     ! Enscribe file number for ACCOUNTS file
+INT   audit_file_num;    ! Enscribe file number for AUDITLOG file
+INT   db_is_open;        ! TRUE if files are currently open
+
+!---------------------------------------------------------------------------
+! PROC OPEN_ACCOUNT_DB
+!
+! Opens the Enscribe ACCOUNTS and AUDITLOG files for this server process.
+! Must be called once at process startup before any other DB PROCs.
+!
+! Parameters:
+!   .status  INT  [OUT] STATUS_SUCCESS or STATUS_ERR_FILE_IO
+!---------------------------------------------------------------------------
+PROC OPEN_ACCOUNT_DB(.status) PUBLIC;
+  INT .status;
+BEGIN
+  INT error_detail;
+
+  db_is_open := FALSE;
+
+  ! Open the ACCOUNTS key-sequenced file (exclusive access not required;
+  ! use shared access so multiple ATM processes can read concurrently).
+  CALL FILE_OPEN_(ACCT_FILE_NAME,
+                  $LEN(ACCT_FILE_NAME),
+                  acct_file_num,
+                  ,                     ! access = read/write
+                  ,                     ! exclusion = shared
+                  ,                     ! nowait depth = 0 (synchronous)
+                  1,                    ! sync/async = 1 (sync)
+                  error_detail);
+
+  IF error_detail <> 0 THEN
+  BEGIN
+    .status := STATUS_ERR_FILE_IO;
+    RETURN;
+  END;
+
+  ! Open the AUDITLOG key-sequenced file
+  CALL FILE_OPEN_(AUDIT_FILE_NAME,
+                  $LEN(AUDIT_FILE_NAME),
+                  audit_file_num,
+                  ,
+                  ,
+                  ,
+                  1,
+                  error_detail);
+
+  IF error_detail <> 0 THEN
+  BEGIN
+    CALL FILE_CLOSE_(acct_file_num, );
+    .status := STATUS_ERR_FILE_IO;
+    RETURN;
+  END;
+
+  db_is_open := TRUE;
+  .status    := STATUS_SUCCESS;
+END;  ! PROC OPEN_ACCOUNT_DB
+
+
+!---------------------------------------------------------------------------
+! PROC CLOSE_ACCOUNT_DB
+!
+! Closes all open Enscribe files.  Called at process shutdown.
+!---------------------------------------------------------------------------
+PROC CLOSE_ACCOUNT_DB PUBLIC;
+BEGIN
+  IF db_is_open THEN
+  BEGIN
+    CALL FILE_CLOSE_(acct_file_num,  );
+    CALL FILE_CLOSE_(audit_file_num, );
+    db_is_open := FALSE;
+  END;
+END;  ! PROC CLOSE_ACCOUNT_DB
+
+
+!---------------------------------------------------------------------------
+! PROC READ_ACCOUNT_RECORD
+!
+! Performs a keyed read of one account_rec from the ACCOUNTS Enscribe file.
+! The record is returned by reference via the .rec output parameter.
+!
+! For update operations, use READ_ACCOUNT_FOR_UPDATE which locks the record.
+!
+! Parameters:
+!   acct_id   STRING [IN]  8-byte account key
+!   .rec      STRUCT [OUT] account_rec populated on SUCCESS
+!   .status   INT    [OUT] STATUS_SUCCESS | STATUS_ERR_NOT_FOUND |
+!                          STATUS_ERR_FILE_IO
+!---------------------------------------------------------------------------
+PROC READ_ACCOUNT_RECORD(acct_id, .rec, .status) PUBLIC;
+  STRING   acct_id[0:7];
+  STRUCT   .rec     (* = account_rec);
+  INT      .status;
+BEGIN
+  INT  bytes_read;
+  INT  io_error;
+
+  ! Position Enscribe file pointer to exact key match
+  CALL KEYPOSITION(acct_file_num,
+                   acct_id,
+                   ACCT_FILE_KEYLEN,
+                   ,          ! key specifier = primary key (0)
+                   0,         ! approximate = 0 (exact match only)
+                   io_error);
+
+  IF io_error <> 0 THEN
+  BEGIN
+    .status := IF io_error = 11 THEN STATUS_ERR_NOT_FOUND
+                                ELSE STATUS_ERR_FILE_IO;
+    RETURN;
+  END;
+
+  ! Read the record at the positioned key
+  CALL READ(acct_file_num,
+            .rec,
+            ACCT_REC_LEN,
+            bytes_read,
+            io_error);
+
+  IF io_error <> 0 THEN
+  BEGIN
+    .status := IF io_error = 1 THEN STATUS_ERR_NOT_FOUND
+                               ELSE STATUS_ERR_FILE_IO;
+    RETURN;
+  END;
+
+  .status := STATUS_SUCCESS;
+END;  ! PROC READ_ACCOUNT_RECORD
+
+
+!---------------------------------------------------------------------------
+! PROC READ_ACCOUNT_FOR_UPDATE
+!
+! Keyed read with record lock for update.  Caller MUST call
+! UPDATE_ACCOUNT_RECORD or RELEASE_ACCOUNT_LOCK within the same
+! TMF transaction to release the lock.
+!
+! Parameters: same as READ_ACCOUNT_RECORD
+!---------------------------------------------------------------------------
+PROC READ_ACCOUNT_FOR_UPDATE(acct_id, .rec, .status) PUBLIC;
+  STRING   acct_id[0:7];
+  STRUCT   .rec     (* = account_rec);
+  INT      .status;
+BEGIN
+  INT  bytes_read;
+  INT  io_error;
+
+  CALL KEYPOSITION(acct_file_num,
+                   acct_id,
+                   ACCT_FILE_KEYLEN,
+                   ,
+                   0,
+                   io_error);
+
+  IF io_error <> 0 THEN
+  BEGIN
+    .status := IF io_error = 11 THEN STATUS_ERR_NOT_FOUND
+                                ELSE STATUS_ERR_FILE_IO;
+    RETURN;
+  END;
+
+  ! READ with lock bit set (generic lock via LOCKREAD built-in)
+  CALL LOCKREAD(acct_file_num,
+                .rec,
+                ACCT_REC_LEN,
+                bytes_read,
+                io_error);
+
+  IF io_error <> 0 THEN
+  BEGIN
+    .status := IF io_error = 1 THEN STATUS_ERR_NOT_FOUND
+                               ELSE STATUS_ERR_FILE_IO;
+    RETURN;
+  END;
+
+  .status := STATUS_SUCCESS;
+END;  ! PROC READ_ACCOUNT_FOR_UPDATE
+
+
+!---------------------------------------------------------------------------
+! PROC UPDATE_ACCOUNT_RECORD
+!
+! Writes an updated account_rec back to the ACCOUNTS file in place.
+! Must be called after READ_ACCOUNT_FOR_UPDATE within the same TMF txn.
+!
+! Parameters:
+!   .rec     STRUCT [IN]  Modified account_rec to write back
+!   .status  INT    [OUT] STATUS_SUCCESS | STATUS_ERR_FILE_IO
+!---------------------------------------------------------------------------
+PROC UPDATE_ACCOUNT_RECORD(.rec, .status) PUBLIC;
+  STRUCT   .rec     (* = account_rec);
+  INT      .status;
+BEGIN
+  INT  io_error;
+
+  CALL WRITEUPDATE(acct_file_num,
+                   .rec,
+                   ACCT_REC_LEN,
+                   io_error);
+
+  .status := IF io_error = 0 THEN STATUS_SUCCESS
+                             ELSE STATUS_ERR_FILE_IO;
+END;  ! PROC UPDATE_ACCOUNT_RECORD
+
+
+!---------------------------------------------------------------------------
+! PROC WRITE_AUDIT_RECORD
+!
+! Appends one audit_rec to the AUDITLOG Enscribe file.
+! Called within a TMF transaction so the write is rolled back automatically
+! if the parent transaction aborts.
+!
+! Parameters:
+!   .arec    STRUCT [IN]  Populated audit_rec to append
+!   .status  INT    [OUT] STATUS_SUCCESS | STATUS_ERR_FILE_IO
+!---------------------------------------------------------------------------
+PROC WRITE_AUDIT_RECORD(.arec, .status) PUBLIC;
+  STRUCT   .arec    (* = audit_rec);
+  INT      .status;
+BEGIN
+  INT  io_error;
+
+  CALL WRITE(audit_file_num,
+             .arec,
+             AUDIT_REC_LEN,
+             io_error);
+
+  .status := IF io_error = 0 THEN STATUS_SUCCESS
+                             ELSE STATUS_ERR_FILE_IO;
+END;  ! PROC WRITE_AUDIT_RECORD
+
+
+!---------------------------------------------------------------------------
+! PROC BUILD_AUDIT_REC
+!
+! Helper: populates an audit_rec STRUCT from caller-supplied fields.
+! Fills julian_ts from JULIANTIMESTAMP and terminal_id from the
+! process-global g_terminal_id.
+!
+! Parameters:
+!   txn_type    INT      [IN]  TXN_* literal
+!   src_acct    STRING   [IN]  Source account ID (8 bytes)
+!   dst_acct    STRING   [IN]  Destination account ID (8 bytes, zeroes if N/A)
+!   txn_amount  FIXED(2) [IN]  Transaction amount
+!   bal_after   FIXED(2) [IN]  Balance after transaction
+!   txn_status  INT      [IN]  STATUS_* result code
+!   .arec       STRUCT   [OUT] Populated audit_rec
+!---------------------------------------------------------------------------
+PROC BUILD_AUDIT_REC(txn_type, src_acct, dst_acct,
+                     txn_amount, bal_after, txn_status,
+                     .arec) PUBLIC;
+  INT      txn_type;
+  STRING   src_acct[0:7];
+  STRING   dst_acct[0:7];
+  FIXED(2) txn_amount;
+  FIXED(2) bal_after;
+  INT      txn_status;
+  STRUCT   .arec (* = audit_rec);
+BEGIN
+  INT(4) ts;
+
+  CALL JULIANTIMESTAMP(ts);      ! NonStop built-in: microseconds since J2000
+
+  .arec.julian_ts    := ts;
+  .arec.txn_type     := txn_type;
+  .arec.txn_amount   := txn_amount;
+  .arec.balance_after := bal_after;
+  .arec.txn_status   := txn_status;
+  .arec.terminal_id  := g_terminal_id;   ! Process-global, set at startup
+  .arec.node_number  := NODENAME;        ! NonStop built-in
+
+  CALL MOVL(src_acct, .arec.src_acct_id, 8);
+  CALL MOVL(dst_acct, .arec.dst_acct_id, 8);
+END;  ! PROC BUILD_AUDIT_REC

@@ -1,0 +1,72 @@
+!===========================================================================
+! BUILD.TAL
+!
+! NonStop compilation and link build script.
+!
+! Run this file through the TACL (Tandem Advanced Command Language)
+! macro processor on a NonStop system to compile and link the entire
+! ATM Transaction Processing System.
+!
+! Usage (at a TACL prompt):
+!   > OBEY $SYSTEM.ATMSYS.BUILD
+!
+! Or submit as a batch job:
+!   > SUBMIT $SYSTEM.ATMSYS.BUILD, PRI 70, NAME ATMBUILD
+!
+!===========================================================================
+
+!---------------------------------------------------------------------------
+! Step 1 — Compile shared definitions (no object produced; defines only)
+!---------------------------------------------------------------------------
+TAL /IN  $SYSTEM.ATMSYS.ATMDEF,
+     OUT $SYSTEM.ATMSYS.ATMDEFOBJ,
+     LIST $S.#LISTINGS.ATMDEF/
+
+!---------------------------------------------------------------------------
+! Step 2 — Compile Enscribe database access layer
+!---------------------------------------------------------------------------
+TAL /IN  $SYSTEM.ATMSYS.DBACCESS,
+     OUT $SYSTEM.ATMSYS.DBACCESSOBJ,
+     LIST $S.#LISTINGS.DBACCESS/
+
+!---------------------------------------------------------------------------
+! Step 3 — Compile session / TMF lifecycle module
+!---------------------------------------------------------------------------
+TAL /IN  $SYSTEM.ATMSYS.SESSION,
+     OUT $SYSTEM.ATMSYS.SESSIONOBJ,
+     LIST $S.#LISTINGS.SESSION/
+
+!---------------------------------------------------------------------------
+! Step 4 — Compile EMS logger
+!---------------------------------------------------------------------------
+TAL /IN  $SYSTEM.ATMSYS.LOGGER,
+     OUT $SYSTEM.ATMSYS.LOGGEROBJ,
+     LIST $S.#LISTINGS.LOGGER/
+
+!---------------------------------------------------------------------------
+! Step 5 — Compile core transaction PROCs
+!---------------------------------------------------------------------------
+TAL /IN  $SYSTEM.ATMSYS.TRANSACT,
+     OUT $SYSTEM.ATMSYS.TRANSACTOBJ,
+     LIST $S.#LISTINGS.TRANSACT/
+
+!---------------------------------------------------------------------------
+! Step 6 — Compile card reader / PIN entry handler
+!---------------------------------------------------------------------------
+TAL /IN  $SYSTEM.ATMSYS.CARDPIN,
+     OUT $SYSTEM.ATMSYS.CARDPINOBJ,
+     LIST $S.#LISTINGS.CARDPIN/
+
+!---------------------------------------------------------------------------
+! Step 7 — Compile PATHWAY server main (links all modules)
+!---------------------------------------------------------------------------
+TAL /IN  $SYSTEM.ATMSYS.ATMSVR,
+     OUT $SYSTEM.ATMSYS.ATMSVROBJ,
+     LIST $S.#LISTINGS.ATMSVR/
+
+!---------------------------------------------------------------------------
+! Step 8 — Link all objects into the final executable
+!---------------------------------------------------------------------------
+BIND /IN  $SYSTEM.ATMSYS.BINDFILE,
+      OUT $SYSTEM.ATMSYS.ATMSVR,
+      MAP $S.#LISTINGS.ATMMAP/

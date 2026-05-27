@@ -1,0 +1,39 @@
+!===========================================================================
+! BINDFILE.TAL
+!
+! BIND linker input file for the ATM Transaction Processing System.
+!
+! The BIND utility on NonStop resolves external PROC references between
+! compilation units and produces the final executable program file.
+!
+! Run via:  BIND /IN $SYSTEM.ATMSYS.BINDFILE, OUT $SYSTEM.ATMSYS.ATMSVR/
+!
+! Module link order matters: modules with no external dependencies first,
+! modules that call others after.
+!===========================================================================
+
+!---- Link order (bottom of dependency tree first) ----
+
+LET DBACCESSOBJ = $SYSTEM.ATMSYS.DBACCESSOBJ   ! Enscribe I/O (no deps)
+LET LOGGEROBJ   = $SYSTEM.ATMSYS.LOGGEROBJ      ! EMS logger   (uses DBACCESS)
+LET SESSIONOBJ  = $SYSTEM.ATMSYS.SESSIONOBJ     ! Session/TMF  (uses DBACCESS, LOGGER)
+LET TRANSACTOBJ = $SYSTEM.ATMSYS.TRANSACTOBJ    ! Transactions (uses all above)
+LET CARDPINOBJ  = $SYSTEM.ATMSYS.CARDPINOBJ     ! Card/PIN     (uses all above)
+LET ATMSVROBJ   = $SYSTEM.ATMSYS.ATMSVROBJ      ! Server main  (uses all above)
+
+!---- Input list ----
+INPUT DBACCESSOBJ
+INPUT LOGGEROBJ
+INPUT SESSIONOBJ
+INPUT TRANSACTOBJ
+INPUT CARDPINOBJ
+INPUT ATMSVROBJ
+
+!---- Output program file ----
+OUTPUT $SYSTEM.ATMSYS.ATMSVR
+
+!---- Map file for debugging ----
+MAP
+
+!---- Resolve all PUBLIC PROCs ----
+RESOLVE ALL

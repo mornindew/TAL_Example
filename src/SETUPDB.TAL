@@ -1,0 +1,96 @@
+!===========================================================================
+! SETUPDB.TAL
+!
+! TACL macro to create and populate the Enscribe database files required
+! by the ATM Transaction Processing System.
+!
+! Run once before starting the server:
+!   > OBEY $SYSTEM.ATMSYS.SETUPDB
+!
+! Enscribe file types used:
+!   K  = Key-sequenced file (supports KEYPOSITION + keyed READ)
+!   E  = Entry-sequenced file (append-only; used for audit log)
+!
+! FUP (File Utility Program) commands are used to create and load files.
+!===========================================================================
+
+!---------------------------------------------------------------------------
+! Create the ACCOUNTS key-sequenced file
+!
+! Key:    bytes 0-7  (acct_id, 8 bytes)
+! Record: 80 bytes (account_rec STRUCT)
+! Max records: 100,000  (typical branch ATM database)
+!---------------------------------------------------------------------------
+FUP CREATE $DATA1.ATMSYS.ACCOUNTS,  &
+    TYPE K,                          &
+    KEYLEN 8,                        &
+    KEYOFF 0,                        &
+    RECLEN 80,                       &
+    MAXEXTENTS 16,                   &
+    BUFFERED,                        &
+    ODDUNSTR
+
+!---------------------------------------------------------------------------
+! Create the AUDITLOG entry-sequenced file
+!
+! Key:    bytes 0-11 (julian_ts 8 bytes || seq_num 4 bytes)
+! Record: 64 bytes  (audit_rec STRUCT)
+! Retention: 90 days (managed by operations tape backup rotation)
+!---------------------------------------------------------------------------
+FUP CREATE $DATA1.ATMSYS.AUDITLOG,  &
+    TYPE K,                          &
+    KEYLEN 12,                       &
+    KEYOFF 0,                        &
+    RECLEN 64,                       &
+    MAXEXTENTS 508,                  &
+    BUFFERED
+
+!---------------------------------------------------------------------------
+! Load seed account records using FUP LOAD
+!
+! In production, account records are loaded from the core banking system
+! via a nightly batch extract.  The records below are demo data.
+!
+! Format: FUP ADD writes one record per line.
+! Fields are space-separated, STRING fields quoted, FIXED(2) in cents.
+!
+! acct_id(8) holder_name(30) acct_type(10) balance avail_bal pin_block(8)
+!            pin_attempts acct_status acct_flags filler
+!---------------------------------------------------------------------------
+
+! ACC-10042  John K. Martinez  CHECKING  $4820.00  $4820.00  PIN=1234
+FUP ADD $DATA1.ATMSYS.ACCOUNTS,  &
+    "ACC-1004" "John K. Martinez              " "CHECKING  " 482000 482000  &
+    "1234    " 0 0 0 0
+
+! ACC-20817  Sarah L. Chen  SAVINGS  $12350.00  $12350.00  PIN=5678
+FUP ADD $DATA1.ATMSYS.ACCOUNTS,  &
+    "ACC-2081" "Sarah L. Chen                 " "SAVINGS   " 1235000 1235000  &
+    "5678    " 0 0 0 0
+
+! ACC-55301  Demo Corp LLC  BUSINESS  $98210.00  avail=$85000.00  PIN=9999
+! Note: available < balance due to $13210.00 in pending holds
+FUP ADD $DATA1.ATMSYS.ACCOUNTS,  &
+    "ACC-5530" "Demo Corp LLC                 " "BUSINESS  " 9821000 8500000  &
+    "9999    " 0 0 0 0
+
+!---------------------------------------------------------------------------
+! Verify the files were created and loaded correctly
+!---------------------------------------------------------------------------
+FUP INFO $DATA1.ATMSYS.ACCOUNTS,  DETAIL
+FUP INFO $DATA1.ATMSYS.AUDITLOG,  DETAIL
+FUP STATS $DATA1.ATMSYS.ACCOUNTS
+
+!---------------------------------------------------------------------------
+! Configure PATHWAY ServerClass for the ATM server process
+!
+! PATHCOM commands define the server class that PATHSEND clients connect to.
+!---------------------------------------------------------------------------
+PATHCOM $ATMPATH
+  ADD PATHMON ATMPMON
+  ADD SERVER  ATMSVR, PROGRAM $SYSTEM.ATMSYS.ATMSVR
+  ADD SERVERCLASS ATMCLASS, SERVER ATMSVR, MAXSERVERS 32, MINSERVERS 4
+  SET SERVERCLASS ATMCLASS, AUTORESTART ON, MAXRESTART 10
+  START PATHMON ATMPMON
+  START SERVERCLASS ATMCLASS
+END

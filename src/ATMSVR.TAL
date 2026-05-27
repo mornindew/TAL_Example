@@ -1,0 +1,373 @@
+?SECTION ATMSVR
+!===========================================================================
+! ATMSVR.TAL
+!
+! PATHWAY ATM Server Process — main request dispatcher.
+!
+! Architecture overview:
+!
+!   Terminal Controller (client)
+!         |
+!         | PATHSEND  (Guardian IPC)
+!         v
+!   ATM Server Process  <-- this file
+!         |
+!         |-- TRANSACT.TAL  (debit / credit / transfer / balance)
+!         |-- CARDPIN.TAL   (card reader / PIN entry)
+!         |-- SESSION.TAL   (session state / TMF wrappers)
+!         |-- DBACCESS.TAL  (Enscribe file I/O)
+!         `-- LOGGER.TAL    (EMS audit logging)
+!
+! The PATHWAY ServerClass framework handles:
+!   - Multiple concurrent terminal connections (one server instance per terminal)
+!   - Automatic restart of failed server processes (NonStop fault tolerance)
+!   - Load balancing across server instances
+!
+! Each request arrives as a fixed-format atm_request_msg.
+! Each reply is a fixed-format atm_reply_msg.
+!
+! Compile unit:  TAL /IN ATMSVR, OUT $SYSTEM.ATMSYS.ATMSVR/
+! Link:          BIND /IN BINDFILE, OUT $SYSTEM.ATMSYS.ATMSVR/
+!===========================================================================
+
+?SOURCE $SYSTEM.ATMSYS.ATMDEF
+
+
+!---------------------------------------------------------------------------
+! Request / reply message type codes
+!---------------------------------------------------------------------------
+LITERAL MSG_CARD_INSERT     = 1;
+LITERAL MSG_PIN_ENTRY       = 2;
+LITERAL MSG_WITHDRAW        = 3;
+LITERAL MSG_DEPOSIT         = 4;
+LITERAL MSG_TRANSFER        = 5;
+LITERAL MSG_BALANCE_INQUIRY = 6;
+LITERAL MSG_SESSION_END     = 7;
+LITERAL MSG_HISTORY_REQUEST = 8;
+
+
+!---------------------------------------------------------------------------
+! STRUCT: atm_request_msg
+!
+! Fixed-format message sent by the terminal controller to the ATM server
+! via PATHSEND.  The msg_type field determines which union variant is valid.
+!---------------------------------------------------------------------------
+STRUCT atm_request_msg;
+BEGIN
+  INT      msg_type;            ! MSG_* literal
+  INT      terminal_id;        ! Physical ATM terminal number
+  INT      msg_seq;            ! Sequence number for duplicate detection
+  INT      filler;             ! Pad to word boundary
+
+  ! Variant fields — only one block is used per message type
+  ! (TAL does not have unions; overlapping STRUCTs are used instead)
+  STRING   acct_id[0:7];       ! Used by: CARD_INSERT, all transactions
+  STRING   pin_block[0:7];     ! Used by: PIN_ENTRY
+  STRING   dest_acct_id[0:7];  ! Used by: TRANSFER
+  FIXED(2) amount;             ! Used by: WITHDRAW, DEPOSIT, TRANSFER
+END;  ! atm_request_msg
+
+
+!---------------------------------------------------------------------------
+! STRUCT: atm_reply_msg
+!
+! Reply message returned by the ATM server to the terminal controller.
+!---------------------------------------------------------------------------
+STRUCT atm_reply_msg;
+BEGIN
+  INT      status;             ! STATUS_* result code
+  INT      msg_type;           ! Echoes request msg_type
+  INT      msg_seq;            ! Echoes request msg_seq
+  INT      filler;
+
+  FIXED(2) balance;            ! Current balance (BALANCE_INQUIRY, post-txn)
+  FIXED(2) available;          ! Available balance
+  STRING   acct_holder[0:29];  ! Cardholder name (for receipt display)
+  STRING   acct_type[0:9];     ! Account type string
+  INT      pin_attempts_left;  ! Remaining PIN attempts after failure
+  INT      reply_flags;        ! Bit field: b0=receipt_ready b1=card_eject
+END;  ! atm_reply_msg
+
+
+!---------------------------------------------------------------------------
+! PROC ATM_SERVER_MAIN
+!
+! PATHWAY server process entry point.
+! Loops on READUPDATEX (the PATHWAY receive call), dispatches each
+! request to the appropriate handler PROC, then replies via REPLYX.
+!
+! NonStop PATHWAY framework calls:
+!   SERVERCLASS_SEND_    - (client side) send a message to this server
+!   READUPDATEX          - (server side) receive next request, keep connection
+!   REPLYX               - send reply back to requesting client
+!   SERVERCLASS_RWAIT_   - wait for reply (client side)
+!
+! The server process is restarted automatically by the PATHWAY PathMon
+! process if it fails, providing continuous availability.
+!---------------------------------------------------------------------------
+PROC ATM_SERVER_MAIN MAIN;
+BEGIN
+  STRUCT request  (* = atm_request_msg);
+  STRUCT reply    (* = atm_reply_msg);
+  INT    recv_len;
+  INT    reply_len;
+  INT    io_error;
+  INT    running;
+
+  ! ---- Initialise subsystems ----
+  CALL INIT_SESSION;
+  CALL OPEN_ACCOUNT_DB(io_error);
+  IF io_error <> STATUS_SUCCESS THEN STOP;   ! Cannot operate without DB
+
+  CALL INIT_LOGGER(io_error);   ! EMS logging (non-fatal if unavailable)
+  CALL LOG_INFO("ATM SERVER PROCESS STARTED", 26);
+
+  g_terminal_id := 0;   ! Will be set from first incoming MSG_CARD_INSERT
+
+  running := TRUE;
+
+  ! ---- Main PATHWAY server receive loop ----
+  WHILE running DO
+  BEGIN
+
+    ! Zero the reply buffer before each request
+    CALL FILL(@reply, $LEN(reply), 0);
+
+    ! Block until a PATHSEND message arrives from a terminal controller
+    CALL READUPDATEX(request,
+                     $LEN(request),
+                     recv_len,
+                     io_error);
+
+    IF io_error <> 0 THEN
+    BEGIN
+      CALL LOG_ERROR("READUPDATEX failed — server loop error", 38);
+      CALL REPLYX(reply, $LEN(reply), reply_len, io_error);
+      running := FALSE;
+    END
+    ELSE
+    BEGIN
+      ! Capture terminal ID from every request
+      g_terminal_id   := request.terminal_id;
+      reply.msg_type  := request.msg_type;
+      reply.msg_seq   := request.msg_seq;
+
+      ! Dispatch to handler based on message type
+      CALL DISPATCH_REQUEST(request, reply);
+
+      ! Send reply back to terminal controller
+      CALL REPLYX(reply, $LEN(reply), reply_len, io_error);
+    END;
+
+  END;  ! WHILE running
+
+  CALL CLOSE_ACCOUNT_DB;
+  STOP;
+END;  ! PROC ATM_SERVER_MAIN
+
+
+!---------------------------------------------------------------------------
+! PROC DISPATCH_REQUEST
+!
+! Routes an incoming atm_request_msg to the correct handler PROC.
+!
+! Parameters:
+!   .req    STRUCT atm_request_msg [IN]   Received request
+!   .rep    STRUCT atm_reply_msg   [OUT]  Reply to populate
+!---------------------------------------------------------------------------
+PROC DISPATCH_REQUEST(.req, .rep);
+  STRUCT .req (* = atm_request_msg);
+  STRUCT .rep (* = atm_reply_msg);
+BEGIN
+  IF .req.msg_type = MSG_CARD_INSERT     THEN CALL HANDLE_CARD_INSERT   (.req, .rep);
+  IF .req.msg_type = MSG_PIN_ENTRY       THEN CALL HANDLE_PIN_ENTRY     (.req, .rep);
+  IF .req.msg_type = MSG_WITHDRAW        THEN CALL HANDLE_WITHDRAW      (.req, .rep);
+  IF .req.msg_type = MSG_DEPOSIT         THEN CALL HANDLE_DEPOSIT       (.req, .rep);
+  IF .req.msg_type = MSG_TRANSFER        THEN CALL HANDLE_TRANSFER      (.req, .rep);
+  IF .req.msg_type = MSG_BALANCE_INQUIRY THEN CALL HANDLE_BALANCE_INQ   (.req, .rep);
+  IF .req.msg_type = MSG_SESSION_END     THEN CALL HANDLE_SESSION_END   (.req, .rep);
+END;  ! PROC DISPATCH_REQUEST
+
+
+!---------------------------------------------------------------------------
+! PROC HANDLE_CARD_INSERT
+!---------------------------------------------------------------------------
+PROC HANDLE_CARD_INSERT(.req, .rep);
+  STRUCT .req (* = atm_request_msg);
+  STRUCT .rep (* = atm_reply_msg);
+BEGIN
+  STRUCT card_msg_buf (* = card_data_msg);
+  INT    status;
+
+  CALL MOVL(.req.acct_id, card_msg_buf.acct_id, 8);
+  card_msg_buf.card_type := 0;   ! Magnetic stripe
+
+  CALL PROCESS_CARD_INSERT(card_msg_buf, status);
+
+  IF status = STATUS_SUCCESS THEN
+  BEGIN
+    ! Return cardholder name and account type for display
+    CALL READ_ACCOUNT_RECORD(.req.acct_id,
+                             @.rep.acct_holder,   ! borrowing reply buffer fields
+                             status);
+  END;
+
+  .rep.status := status;
+END;  ! PROC HANDLE_CARD_INSERT
+
+
+!---------------------------------------------------------------------------
+! PROC HANDLE_PIN_ENTRY
+!---------------------------------------------------------------------------
+PROC HANDLE_PIN_ENTRY(.req, .rep);
+  STRUCT .req (* = atm_request_msg);
+  STRUCT .rep (* = atm_reply_msg);
+BEGIN
+  STRUCT pin_msg_buf (* = pin_entry_msg);
+  INT    status;
+
+  CALL MOVL(.req.pin_block, pin_msg_buf.pin_block, 8);
+  pin_msg_buf.pin_len    := 4;
+  pin_msg_buf.epp_status := 0;   ! OK
+
+  CALL PROCESS_PIN_ENTRY(pin_msg_buf, status);
+
+  .rep.status            := status;
+  .rep.pin_attempts_left := MAX_PIN_ATTEMPTS - g_session.pin_attempts;
+END;  ! PROC HANDLE_PIN_ENTRY
+
+
+!---------------------------------------------------------------------------
+! PROC HANDLE_WITHDRAW
+!---------------------------------------------------------------------------
+PROC HANDLE_WITHDRAW(.req, .rep);
+  STRUCT .req (* = atm_request_msg);
+  STRUCT .rep (* = atm_reply_msg);
+BEGIN
+  FIXED(2) new_bal;
+  INT      status;
+
+  ! Guard: must be in authenticated state
+  IF g_session.session_state <> STATE_AUTHED THEN
+  BEGIN
+    .rep.status := STATUS_ERR_TXN_ABORT;
+    RETURN;
+  END;
+
+  CALL DEBIT_ACCOUNT(g_session.acct_id,
+                     .req.amount,
+                     new_bal,
+                     status);
+
+  .rep.status    := status;
+  .rep.balance   := new_bal;
+  .rep.available := new_bal;   ! Simplified: available = balance post-withdrawal
+
+  IF status = STATUS_SUCCESS THEN
+    .rep.reply_flags := .rep.reply_flags LOR 1;  ! Set receipt_ready bit
+END;  ! PROC HANDLE_WITHDRAW
+
+
+!---------------------------------------------------------------------------
+! PROC HANDLE_DEPOSIT
+!---------------------------------------------------------------------------
+PROC HANDLE_DEPOSIT(.req, .rep);
+  STRUCT .req (* = atm_request_msg);
+  STRUCT .rep (* = atm_reply_msg);
+BEGIN
+  FIXED(2) new_bal;
+  INT      status;
+
+  IF g_session.session_state <> STATE_AUTHED THEN
+  BEGIN
+    .rep.status := STATUS_ERR_TXN_ABORT;
+    RETURN;
+  END;
+
+  CALL CREDIT_ACCOUNT(g_session.acct_id,
+                      .req.amount,
+                      new_bal,
+                      status);
+
+  .rep.status    := status;
+  .rep.balance   := new_bal;
+  .rep.available := new_bal;
+
+  IF status = STATUS_SUCCESS THEN
+    .rep.reply_flags := .rep.reply_flags LOR 1;
+END;  ! PROC HANDLE_DEPOSIT
+
+
+!---------------------------------------------------------------------------
+! PROC HANDLE_TRANSFER
+!---------------------------------------------------------------------------
+PROC HANDLE_TRANSFER(.req, .rep);
+  STRUCT .req (* = atm_request_msg);
+  STRUCT .rep (* = atm_reply_msg);
+BEGIN
+  FIXED(2) new_bal;
+  INT      status;
+
+  IF g_session.session_state <> STATE_AUTHED THEN
+  BEGIN
+    .rep.status := STATUS_ERR_TXN_ABORT;
+    RETURN;
+  END;
+
+  CALL TRANSFER_FUNDS(g_session.acct_id,
+                      .req.dest_acct_id,
+                      .req.amount,
+                      new_bal,
+                      status);
+
+  .rep.status    := status;
+  .rep.balance   := new_bal;
+
+  IF status = STATUS_SUCCESS THEN
+    .rep.reply_flags := .rep.reply_flags LOR 1;
+END;  ! PROC HANDLE_TRANSFER
+
+
+!---------------------------------------------------------------------------
+! PROC HANDLE_BALANCE_INQ
+!---------------------------------------------------------------------------
+PROC HANDLE_BALANCE_INQ(.req, .rep);
+  STRUCT .req (* = atm_request_msg);
+  STRUCT .rep (* = atm_reply_msg);
+BEGIN
+  FIXED(2) bal;
+  FIXED(2) avail;
+  INT      status;
+
+  IF g_session.session_state <> STATE_AUTHED THEN
+  BEGIN
+    .rep.status := STATUS_ERR_TXN_ABORT;
+    RETURN;
+  END;
+
+  CALL GET_ACCOUNT_BALANCE(g_session.acct_id, bal, avail, status);
+
+  .rep.status    := status;
+  .rep.balance   := bal;
+  .rep.available := avail;
+
+  IF status = STATUS_SUCCESS THEN
+    .rep.reply_flags := .rep.reply_flags LOR 1;
+END;  ! PROC HANDLE_BALANCE_INQ
+
+
+!---------------------------------------------------------------------------
+! PROC HANDLE_SESSION_END
+!---------------------------------------------------------------------------
+PROC HANDLE_SESSION_END(.req, .rep);
+  STRUCT .req (* = atm_request_msg);
+  STRUCT .rep (* = atm_reply_msg);
+BEGIN
+  INT status;
+
+  CALL END_SESSION(status);
+  CALL EJECT_CARD;
+
+  .rep.status      := status;
+  .rep.reply_flags := .rep.reply_flags LOR 2;  ! Set card_eject bit
+END;  ! PROC HANDLE_SESSION_END
