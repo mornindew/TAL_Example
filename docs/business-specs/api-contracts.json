@@ -1,0 +1,349 @@
+{
+  "transaction-service": {
+    "description": "Core banking transaction operations extracted from TRANSACT.TAL",
+    "base_url": "/api/v1/transactions",
+    "endpoints": {
+      "/verify-pin": {
+        "method": "POST",
+        "description": "Verify PIN against account record",
+        "request": {
+          "acct_id": "string(8)",
+          "entered_pin": "string(4)"
+        },
+        "response": {
+          "status": "integer",
+          "message": "string"
+        },
+        "status_codes": [
+          "STATUS_SUCCESS",
+          "STATUS_ERR_PIN_FAIL", 
+          "STATUS_ERR_NOT_FOUND",
+          "STATUS_ERR_ACCT_LOCKED"
+        ]
+      },
+      "/debit-account": {
+        "method": "POST",
+        "description": "Withdraw amount from account with ACID guarantees",
+        "request": {
+          "acct_id": "string(8)",
+          "amount": "decimal(2)"
+        },
+        "response": {
+          "status": "integer",
+          "new_balance": "decimal(2)",
+          "message": "string"
+        },
+        "status_codes": [
+          "STATUS_SUCCESS",
+          "STATUS_ERR_INVALID_AMT",
+          "STATUS_ERR_INSUFF_FUNDS",
+          "STATUS_ERR_LIMIT_EXCEED",
+          "STATUS_ERR_NOT_FOUND",
+          "STATUS_ERR_TMF"
+        ]
+      },
+      "/credit-account": {
+        "method": "POST", 
+        "description": "Deposit amount to account with ACID guarantees",
+        "request": {
+          "acct_id": "string(8)",
+          "amount": "decimal(2)"
+        },
+        "response": {
+          "status": "integer",
+          "new_balance": "decimal(2)",
+          "message": "string"
+        },
+        "status_codes": [
+          "STATUS_SUCCESS",
+          "STATUS_ERR_INVALID_AMT",
+          "STATUS_ERR_LIMIT_EXCEED",
+          "STATUS_ERR_NOT_FOUND",
+          "STATUS_ERR_TMF"
+        ]
+      },
+      "/transfer-funds": {
+        "method": "POST",
+        "description": "Atomic inter-account transfer",
+        "request": {
+          "src_acct_id": "string(8)",
+          "dst_acct_id": "string(8)",
+          "amount": "decimal(2)"
+        },
+        "response": {
+          "status": "integer",
+          "new_balance": "decimal(2)",
+          "message": "string"
+        },
+        "status_codes": [
+          "STATUS_SUCCESS",
+          "STATUS_ERR_INVALID_AMT",
+          "STATUS_ERR_INSUFF_FUNDS",
+          "STATUS_ERR_LIMIT_EXCEED",
+          "STATUS_ERR_NOT_FOUND",
+          "STATUS_ERR_TMF"
+        ]
+      },
+      "/get-balance": {
+        "method": "GET",
+        "description": "Read-only balance inquiry",
+        "request": {
+          "acct_id": "string(8)"
+        },
+        "response": {
+          "status": "integer",
+          "balance": "decimal(2)",
+          "available": "decimal(2)",
+          "message": "string"
+        },
+        "status_codes": [
+          "STATUS_SUCCESS",
+          "STATUS_ERR_NOT_FOUND"
+        ]
+      }
+    }
+  },
+  "session-service": {
+    "description": "ATM session state management extracted from SESSION.TAL",
+    "base_url": "/api/v1/sessions",
+    "endpoints": {
+      "/init-session": {
+        "method": "POST",
+        "description": "Initialize new ATM session",
+        "request": {
+          "terminal_id": "integer"
+        },
+        "response": {
+          "status": "integer",
+          "session_id": "string",
+          "message": "string"
+        }
+      },
+      "/set-account": {
+        "method": "PUT",
+        "description": "Set authenticated account for session",
+        "request": {
+          "session_id": "string",
+          "acct_id": "string(8)"
+        },
+        "response": {
+          "status": "integer",
+          "message": "string"
+        }
+      },
+      "/advance-state": {
+        "method": "PUT",
+        "description": "Advance session to next state",
+        "request": {
+          "session_id": "string",
+          "new_state": "integer"
+        },
+        "response": {
+          "status": "integer",
+          "current_state": "integer",
+          "message": "string"
+        }
+      },
+      "/increment-pin-attempts": {
+        "method": "PUT",
+        "description": "Increment failed PIN attempt counter",
+        "request": {
+          "session_id": "string"
+        },
+        "response": {
+          "status": "integer",
+          "new_count": "integer",
+          "message": "string"
+        }
+      },
+      "/reset-pin-attempts": {
+        "method": "PUT",
+        "description": "Reset PIN attempt counter after successful auth",
+        "request": {
+          "session_id": "string"
+        },
+        "response": {
+          "status": "integer",
+          "message": "string"
+        }
+      },
+      "/set-pending-amount": {
+        "method": "PUT",
+        "description": "Store transaction amount for confirmation",
+        "request": {
+          "session_id": "string",
+          "amount": "decimal(2)"
+        },
+        "response": {
+          "status": "integer",
+          "message": "string"
+        }
+      },
+      "/set-transfer-destination": {
+        "method": "PUT",
+        "description": "Set transfer destination account",
+        "request": {
+          "session_id": "string",
+          "dest_acct_id": "string(8)"
+        },
+        "response": {
+          "status": "integer",
+          "message": "string"
+        }
+      },
+      "/end-session": {
+        "method": "DELETE",
+        "description": "Terminate session and cleanup state",
+        "request": {
+          "session_id": "string"
+        },
+        "response": {
+          "status": "integer",
+          "message": "string"
+        }
+      },
+      "/begin-transaction": {
+        "method": "POST",
+        "description": "Begin TMF transaction context",
+        "request": {
+          "session_id": "string"
+        },
+        "response": {
+          "status": "integer",
+          "tmf_tag": "integer",
+          "message": "string"
+        }
+      },
+      "/commit-transaction": {
+        "method": "PUT",
+        "description": "Commit TMF transaction",
+        "request": {
+          "session_id": "string"
+        },
+        "response": {
+          "status": "integer",
+          "message": "string"
+        }
+      },
+      "/abort-transaction": {
+        "method": "PUT",
+        "description": "Abort TMF transaction",
+        "request": {
+          "session_id": "string"
+        },
+        "response": {
+          "status": "integer",
+          "message": "string"
+        }
+      }
+    }
+  },
+  "database-service": {
+    "description": "Enscribe database access operations extracted from DBACCESS.TAL",
+    "base_url": "/api/v1/database",
+    "endpoints": {
+      "/read-account": {
+        "method": "GET",
+        "description": "Read account record without locking",
+        "request": {
+          "acct_id": "string(8)"
+        },
+        "response": {
+          "status": "integer",
+          "account_record": {
+            "acct_id": "string(8)",
+            "holder_name": "string(30)",
+            "acct_type": "string(10)",
+            "balance": "decimal(2)",
+            "available_bal": "decimal(2)",
+            "pin_block": "string(8)",
+            "pin_attempts": "integer",
+            "acct_status": "integer",
+            "acct_flags": "integer"
+          },
+          "message": "string"
+        }
+      },
+      "/read-account-for-update": {
+        "method": "POST",
+        "description": "Read account record with exclusive lock",
+        "request": {
+          "acct_id": "string(8)",
+          "tmf_tag": "integer"
+        },
+        "response": {
+          "status": "integer",
+          "account_record": "object",
+          "message": "string"
+        }
+      },
+      "/update-account": {
+        "method": "PUT",
+        "description": "Update account record in place",
+        "request": {
+          "account_record": "object",
+          "tmf_tag": "integer"
+        },
+        "response": {
+          "status": "integer",
+          "message": "string"
+        }
+      },
+      "/write-audit": {
+        "method": "POST",
+        "description": "Append audit record to audit log",
+        "request": {
+          "audit_record": {
+            "txn_type": "integer",
+            "src_acct_id": "string(8)",
+            "dst_acct_id": "string(8)",
+            "txn_amount": "decimal(2)",
+            "balance_after": "decimal(2)",
+            "txn_status": "integer",
+            "terminal_id": "integer"
+          },
+          "tmf_tag": "integer"
+        },
+        "response": {
+          "status": "integer",
+          "message": "string"
+        }
+      },
+      "/build-audit-record": {
+        "method": "POST",
+        "description": "Construct audit record from transaction details",
+        "request": {
+          "txn_type": "integer",
+          "src_acct": "string(8)",
+          "dst_acct": "string(8)",
+          "txn_amount": "decimal(2)",
+          "bal_after": "decimal(2)",
+          "txn_status": "integer"
+        },
+        "response": {
+          "status": "integer",
+          "audit_record": "object",
+          "message": "string"
+        }
+      },
+      "/open-database": {
+        "method": "POST",
+        "description": "Initialize database connections",
+        "request": {},
+        "response": {
+          "status": "integer",
+          "message": "string"
+        }
+      },
+      "/close-database": {
+        "method": "DELETE",
+        "description": "Close database connections",
+        "request": {},
+        "response": {
+          "status": "integer",
+          "message": "string"
+        }
+      }
+    }
+  }
+}
