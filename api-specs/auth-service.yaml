@@ -1,0 +1,539 @@
+openapi: 3.0.3
+info:
+  title: Authentication Service API
+  description: |
+    Authentication and authorization service for the ATM transaction processing system.
+    Provides OAuth 2.0/OIDC integration, session management, PIN verification, and JWT token services.
+    
+    This service handles:
+    - User authentication via PIN and card validation
+    - OAuth 2.0 authorization flows
+    - JWT token issuance and validation
+    - Session state management
+    - Multi-factor authentication
+    - HSM integration for secure PIN verification
+  version: 1.0.0
+  contact:
+    name: ATM Platform Team
+    email: platform@bank.com
+  license:
+    name: Proprietary
+    url: https://bank.com/licenses
+
+servers:
+  - url: https://auth-service.atm.bank.com/v1
+    description: Production environment
+  - url: https://auth-service-staging.atm.bank.com/v1
+    description: Staging environment
+
+security:
+  - OAuth2: [read, write]
+  - BearerAuth: []
+
+paths:
+  /auth/card-insert:
+    post:
+      summary: Process card insertion
+      description: Validates card data and initiates authentication session
+      operationId: processCardInsert
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardInsertRequest'
+      responses:
+        '200':
+          description: Card validation successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardInsertResponse'
+        '400':
+          description: Invalid card data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Card not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/pin-verify:
+    post:
+      summary: Verify PIN
+      description: Validates PIN against HSM-encrypted PIN block
+      operationId: verifyPin
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PinVerifyRequest'
+      responses:
+        '200':
+          description: PIN verification successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PinVerifyResponse'
+        '401':
+          description: PIN verification failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '423':
+          description: Account locked due to too many failed attempts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/token:
+    post:
+      summary: OAuth 2.0 token endpoint
+      description: Issues JWT access tokens using OAuth 2.0 flows
+      operationId: issueToken
+      tags:
+        - OAuth
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TokenRequest'
+      responses:
+        '200':
+          description: Token issued successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          description: Invalid token request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuth2Error'
+
+  /auth/token/validate:
+    post:
+      summary: Validate JWT token
+      description: Validates JWT token and returns claims
+      operationId: validateToken
+      tags:
+        - OAuth
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Token is valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenValidationResponse'
+        '401':
+          description: Invalid or expired token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/session:
+    post:
+      summary: Create authentication session
+      description: Creates a new authentication session
+      operationId: createSession
+      tags:
+        - Session Management
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionRequest'
+      responses:
+        '201':
+          description: Session created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+
+    get:
+      summary: Get session information
+      description: Retrieves current session state
+      operationId: getSession
+      tags:
+        - Session Management
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Session information retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '404':
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    delete:
+      summary: End authentication session
+      description: Terminates the current authentication session
+      operationId: endSession
+      tags:
+        - Session Management
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: Session ended successfully
+        '404':
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/events:
+    post:
+      summary: Publish authentication event
+      description: Publishes authentication-related events to the event bus
+      operationId: publishAuthEvent
+      tags:
+        - Events
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthenticationEvent'
+      responses:
+        '202':
+          description: Event published successfully
+        '400':
+          description: Invalid event data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    OAuth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: /auth/token
+          scopes:
+            read: Read access to authentication resources
+            write: Write access to authentication resources
+        authorizationCode:
+          authorizationUrl: /auth/authorize
+          tokenUrl: /auth/token
+          scopes:
+            read: Read access to authentication resources
+            write: Write access to authentication resources
+    
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    CardInsertRequest:
+      type: object
+      required:
+        - accountId
+        - cardType
+        - terminalId
+      properties:
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+          description: Account identifier from card
+          example: "ACC-1004"
+        cardType:
+          type: string
+          enum: [magnetic, chip, contactless]
+          description: Type of card used
+        cardholderName:
+          type: string
+          maxLength: 30
+          description: Cardholder name from card
+        terminalId:
+          type: string
+          description: ATM terminal identifier
+          example: "ATM-001"
+        expiryMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expiryYear:
+          type: integer
+          minimum: 2024
+          maximum: 2034
+
+    CardInsertResponse:
+      type: object
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+          description: Unique session identifier
+        accountId:
+          type: string
+          description: Validated account identifier
+        cardholderName:
+          type: string
+          description: Cardholder name
+        accountType:
+          type: string
+          enum: [CHECKING, SAVINGS, BUSINESS]
+        nextStep:
+          type: string
+          enum: [PIN_ENTRY, ACCOUNT_LOCKED, CARD_EXPIRED]
+        message:
+          type: string
+          description: User-friendly message
+
+    PinVerifyRequest:
+      type: object
+      required:
+        - sessionId
+        - pinBlock
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+          description: Session identifier from card insert
+        pinBlock:
+          type: string
+          format: byte
+          description: HSM-encrypted PIN block (ISO-0 format)
+        pinLength:
+          type: integer
+          minimum: 4
+          maximum: 6
+          default: 4
+
+    PinVerifyResponse:
+      type: object
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        authenticated:
+          type: boolean
+          description: Whether PIN verification succeeded
+        accessToken:
+          type: string
+          description: JWT access token (if authenticated)
+        expiresIn:
+          type: integer
+          description: Token expiration time in seconds
+        attemptsRemaining:
+          type: integer
+          description: Remaining PIN attempts before lockout
+        nextStep:
+          type: string
+          enum: [AUTHENTICATED, RETRY_PIN, ACCOUNT_LOCKED]
+
+    TokenRequest:
+      type: object
+      required:
+        - grant_type
+      properties:
+        grant_type:
+          type: string
+          enum: [client_credentials, authorization_code, refresh_token]
+        client_id:
+          type: string
+          description: OAuth 2.0 client identifier
+        client_secret:
+          type: string
+          description: OAuth 2.0 client secret
+        code:
+          type: string
+          description: Authorization code (for authorization_code flow)
+        refresh_token:
+          type: string
+          description: Refresh token (for refresh_token flow)
+        scope:
+          type: string
+          description: Requested scopes
+
+    TokenResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+          description: JWT access token
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          description: Token lifetime in seconds
+        refresh_token:
+          type: string
+          description: Refresh token for token renewal
+        scope:
+          type: string
+          description: Granted scopes
+
+    TokenValidationResponse:
+      type: object
+      properties:
+        valid:
+          type: boolean
+          description: Whether token is valid
+        claims:
+          type: object
+          description: JWT claims
+          properties:
+            sub:
+              type: string
+              description: Subject (account ID)
+            iss:
+              type: string
+              description: Issuer
+            aud:
+              type: string
+              description: Audience
+            exp:
+              type: integer
+              description: Expiration timestamp
+            iat:
+              type: integer
+              description: Issued at timestamp
+            scope:
+              type: string
+              description: Token scopes
+
+    CreateSessionRequest:
+      type: object
+      required:
+        - terminalId
+      properties:
+        terminalId:
+          type: string
+          description: ATM terminal identifier
+        sessionType:
+          type: string
+          enum: [ATM, MOBILE, WEB]
+          default: ATM
+
+    SessionResponse:
+      type: object
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        accountId:
+          type: string
+          description: Authenticated account (if any)
+        state:
+          type: string
+          enum: [IDLE, CARD_READ, PIN_ENTRY, AUTHENTICATED, TRANSACTION, ENDED]
+        terminalId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        pinAttempts:
+          type: integer
+          description: Failed PIN attempts in this session
+
+    AuthenticationEvent:
+      type: object
+      required:
+        - eventType
+        - timestamp
+        - sessionId
+      properties:
+        eventType:
+          type: string
+          enum: 
+            - USER_AUTHENTICATED
+            - SESSION_STARTED
+            - SESSION_ENDED
+            - AUTHENTICATION_FAILED
+            - PIN_VERIFICATION_FAILED
+            - ACCOUNT_LOCKED
+        timestamp:
+          type: string
+          format: date-time
+        sessionId:
+          type: string
+          format: uuid
+        accountId:
+          type: string
+        terminalId:
+          type: string
+        metadata:
+          type: object
+          description: Additional event-specific data
+        correlationId:
+          type: string
+          format: uuid
+          description: Correlation ID for distributed tracing
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Error code
+        message:
+          type: string
+          description: Human-readable error message
+        details:
+          type: string
+          description: Additional error details
+        timestamp:
+          type: string
+          format: date-time
+        correlationId:
+          type: string
+          format: uuid
+
+    OAuth2Error:
+      type: object
+      properties:
+        error:
+          type: string
+          enum: [invalid_request, invalid_client, invalid_grant, unauthorized_client, unsupported_grant_type]
+        error_description:
+          type: string
+          description: Human-readable error description
+        error_uri:
+          type: string
+          format: uri
+          description: URI for additional error information
+
+tags:
+  - name: Authentication
+    description: Core authentication operations
+  - name: OAuth
+    description: OAuth 2.0 and JWT token operations
+  - name: Session Management
+    description: Session lifecycle management
+  - name: Events
+    description: Event publishing for authentication events

@@ -1,0 +1,661 @@
+openapi: 3.0.3
+info:
+  title: Account Service API
+  description: |
+    Account management service for the ATM transaction processing system.
+    Provides account data management, balance inquiries, and Cloud SQL data access patterns.
+    
+    This service handles:
+    - Account data retrieval and management
+    - Balance inquiries with caching strategies
+    - Account status and metadata management
+    - Cloud SQL optimized data access patterns
+    - Read replica utilization for scalability
+    - Connection pooling and performance optimization
+  version: 1.0.0
+  contact:
+    name: ATM Platform Team
+    email: platform@bank.com
+  license:
+    name: Proprietary
+    url: https://bank.com/licenses
+
+servers:
+  - url: https://account-service.atm.bank.com/v1
+    description: Production environment
+  - url: https://account-service-staging.atm.bank.com/v1
+    description: Staging environment
+
+security:
+  - BearerAuth: []
+
+paths:
+  /accounts/{accountId}:
+    get:
+      summary: Get account information
+      description: |
+        Retrieves account information using optimized Cloud SQL read patterns.
+        Utilizes read replicas for improved performance and caching for frequently accessed data.
+      operationId: getAccount
+      tags:
+        - Account Management
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+          example: "ACC-1004"
+        - name: includeBalance
+          in: query
+          description: Whether to include current balance
+          schema:
+            type: boolean
+            default: true
+        - name: useCache
+          in: query
+          description: Whether to use cached data (faster but potentially stale)
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: Account information retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+          headers:
+            X-Cache-Status:
+              description: Cache hit/miss status
+              schema:
+                type: string
+                enum: [HIT, MISS, BYPASS]
+            X-Data-Source:
+              description: Data source used
+              schema:
+                type: string
+                enum: [PRIMARY, REPLICA, CACHE]
+        '404':
+          description: Account not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Access denied to account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    patch:
+      summary: Update account information
+      description: |
+        Updates account metadata using Cloud SQL primary instance with ACID compliance.
+        Implements optimistic locking and retry logic for concurrent updates.
+      operationId: updateAccount
+      tags:
+        - Account Management
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountUpdateRequest'
+      responses:
+        '200':
+          description: Account updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+        '409':
+          description: Concurrent modification conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Invalid account data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /accounts/{accountId}/balance:
+    get:
+      summary: Get account balance
+      description: |
+        Retrieves current account balance with optimized caching strategy.
+        Uses Redis cache-aside pattern for frequently accessed balance data.
+      operationId: getAccountBalance
+      tags:
+        - Balance Inquiry
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+        - name: includeAvailable
+          in: query
+          description: Include available balance (after holds)
+          schema:
+            type: boolean
+            default: true
+        - name: realTime
+          in: query
+          description: Force real-time balance (bypass cache)
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Balance retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BalanceResponse'
+          headers:
+            X-Cache-TTL:
+              description: Cache time-to-live in seconds
+              schema:
+                type: integer
+            X-Last-Updated:
+              description: Last balance update timestamp
+              schema:
+                type: string
+                format: date-time
+        '404':
+          description: Account not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /accounts/{accountId}/status:
+    get:
+      summary: Get account status
+      description: Retrieves account status and flags
+      operationId: getAccountStatus
+      tags:
+        - Account Management
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+      responses:
+        '200':
+          description: Account status retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountStatusResponse'
+
+    patch:
+      summary: Update account status
+      description: |
+        Updates account status (active, frozen, locked, closed).
+        Implements database transaction with retry logic for consistency.
+      operationId: updateAccountStatus
+      tags:
+        - Account Management
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountStatusUpdateRequest'
+      responses:
+        '200':
+          description: Account status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountStatusResponse'
+        '422':
+          description: Invalid status transition
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /accounts/search:
+    get:
+      summary: Search accounts
+      description: |
+        Search accounts with pagination and filtering.
+        Uses indexed queries for optimal Cloud SQL performance.
+      operationId: searchAccounts
+      tags:
+        - Account Management
+      parameters:
+        - name: holderName
+          in: query
+          description: Filter by cardholder name
+          schema:
+            type: string
+        - name: accountType
+          in: query
+          description: Filter by account type
+          schema:
+            type: string
+            enum: [CHECKING, SAVINGS, BUSINESS]
+        - name: status
+          in: query
+          description: Filter by account status
+          schema:
+            type: string
+            enum: [ACTIVE, FROZEN, LOCKED, CLOSED]
+        - name: limit
+          in: query
+          description: Maximum number of results
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          description: Number of results to skip
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountSearchResponse'
+
+  /accounts/{accountId}/events:
+    post:
+      summary: Publish account event
+      description: Publishes account-related events to the event bus
+      operationId: publishAccountEvent
+      tags:
+        - Events
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountEvent'
+      responses:
+        '202':
+          description: Event published successfully
+        '400':
+          description: Invalid event data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /health/database:
+    get:
+      summary: Database health check
+      description: |
+        Checks Cloud SQL connection health including primary and read replica status.
+        Monitors connection pool metrics and query performance.
+      operationId: checkDatabaseHealth
+      tags:
+        - Health Checks
+      responses:
+        '200':
+          description: Database is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatabaseHealthResponse'
+        '503':
+          description: Database is unhealthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatabaseHealthResponse'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    AccountResponse:
+      type: object
+      properties:
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+          example: "ACC-1004"
+        holderName:
+          type: string
+          maxLength: 30
+          example: "John K. Martinez"
+        accountType:
+          type: string
+          enum: [CHECKING, SAVINGS, BUSINESS]
+          example: "CHECKING"
+        status:
+          type: string
+          enum: [ACTIVE, FROZEN, LOCKED, CLOSED]
+          example: "ACTIVE"
+        balance:
+          type: number
+          format: decimal
+          description: Current ledger balance
+          example: 4820.00
+        availableBalance:
+          type: number
+          format: decimal
+          description: Available balance after holds
+          example: 4820.00
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          example: "USD"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          description: Version for optimistic locking
+        flags:
+          type: object
+          properties:
+            overdraftEnabled:
+              type: boolean
+            wireTransferEnabled:
+              type: boolean
+            internationalEnabled:
+              type: boolean
+
+    AccountUpdateRequest:
+      type: object
+      properties:
+        holderName:
+          type: string
+          maxLength: 30
+        flags:
+          type: object
+          properties:
+            overdraftEnabled:
+              type: boolean
+            wireTransferEnabled:
+              type: boolean
+            internationalEnabled:
+              type: boolean
+        version:
+          type: integer
+          description: Current version for optimistic locking
+
+    BalanceResponse:
+      type: object
+      properties:
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        balance:
+          type: number
+          format: decimal
+          description: Current ledger balance
+        availableBalance:
+          type: number
+          format: decimal
+          description: Available balance after holds
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        lastTransactionAt:
+          type: string
+          format: date-time
+          description: Timestamp of last balance change
+        holds:
+          type: array
+          description: Active holds on the account
+          items:
+            type: object
+            properties:
+              holdId:
+                type: string
+                format: uuid
+              amount:
+                type: number
+                format: decimal
+              reason:
+                type: string
+              expiresAt:
+                type: string
+                format: date-time
+
+    AccountStatusResponse:
+      type: object
+      properties:
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        status:
+          type: string
+          enum: [ACTIVE, FROZEN, LOCKED, CLOSED]
+        statusReason:
+          type: string
+          description: Reason for current status
+        pinAttempts:
+          type: integer
+          description: Failed PIN attempts
+        maxPinAttempts:
+          type: integer
+          description: Maximum allowed PIN attempts
+        lockedAt:
+          type: string
+          format: date-time
+          description: When account was locked (if applicable)
+        flags:
+          type: object
+          properties:
+            overdraftEnabled:
+              type: boolean
+            wireTransferEnabled:
+              type: boolean
+            internationalEnabled:
+              type: boolean
+
+    AccountStatusUpdateRequest:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [ACTIVE, FROZEN, LOCKED, CLOSED]
+        reason:
+          type: string
+          description: Reason for status change
+        resetPinAttempts:
+          type: boolean
+          description: Whether to reset PIN attempt counter
+          default: false
+
+    AccountSearchResponse:
+      type: object
+      properties:
+        accounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccountResponse'
+        pagination:
+          type: object
+          properties:
+            total:
+              type: integer
+              description: Total number of matching accounts
+            limit:
+              type: integer
+              description: Number of results per page
+            offset:
+              type: integer
+              description: Number of results skipped
+            hasMore:
+              type: boolean
+              description: Whether more results are available
+
+    AccountEvent:
+      type: object
+      required:
+        - eventType
+        - timestamp
+        - accountId
+      properties:
+        eventType:
+          type: string
+          enum:
+            - ACCOUNT_CREATED
+            - ACCOUNT_UPDATED
+            - ACCOUNT_LOCKED
+            - ACCOUNT_UNLOCKED
+            - BALANCE_CHANGED
+            - STATUS_CHANGED
+        timestamp:
+          type: string
+          format: date-time
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        metadata:
+          type: object
+          description: Event-specific data
+          properties:
+            previousBalance:
+              type: number
+              format: decimal
+            newBalance:
+              type: number
+              format: decimal
+            previousStatus:
+              type: string
+            newStatus:
+              type: string
+            reason:
+              type: string
+        correlationId:
+          type: string
+          format: uuid
+          description: Correlation ID for distributed tracing
+
+    DatabaseHealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [HEALTHY, DEGRADED, UNHEALTHY]
+        timestamp:
+          type: string
+          format: date-time
+        connections:
+          type: object
+          properties:
+            primary:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum: [UP, DOWN]
+                activeConnections:
+                  type: integer
+                maxConnections:
+                  type: integer
+                avgResponseTime:
+                  type: number
+                  format: float
+                  description: Average response time in milliseconds
+            readReplicas:
+              type: array
+              items:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  status:
+                    type: string
+                    enum: [UP, DOWN, LAGGING]
+                  lagSeconds:
+                    type: number
+                    format: float
+                  activeConnections:
+                    type: integer
+        cache:
+          type: object
+          properties:
+            status:
+              type: string
+              enum: [UP, DOWN]
+            hitRate:
+              type: number
+              format: float
+              description: Cache hit rate percentage
+            memoryUsage:
+              type: number
+              format: float
+              description: Memory usage percentage
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Error code
+        message:
+          type: string
+          description: Human-readable error message
+        details:
+          type: string
+          description: Additional error details
+        timestamp:
+          type: string
+          format: date-time
+        correlationId:
+          type: string
+          format: uuid
+
+tags:
+  - name: Account Management
+    description: Core account management operations
+  - name: Balance Inquiry
+    description: Account balance and available funds operations
+  - name: Events
+    description: Event publishing for account changes
+  - name: Health Checks
+    description: Service and database health monitoring
