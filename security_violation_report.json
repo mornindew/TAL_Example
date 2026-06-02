@@ -1,0 +1,99 @@
+{
+  "scan_timestamp": "2026-06-02T17:11:08.379815",
+  "total_violations": 9,
+  "credentials_found": [
+    {
+      "value": "1234",
+      "type": "PIN",
+      "context": "John K. Martinez",
+      "line_number": 176,
+      "risk_level": "HIGH",
+      "description": "Hardcoded PIN 1234 for account holder John K. Martinez"
+    },
+    {
+      "value": "ACC-1004",
+      "type": "ACCOUNT_ID",
+      "context": "John K. Martinez",
+      "line_number": 176,
+      "risk_level": "MEDIUM",
+      "description": "Hardcoded account ID ACC-1004 for John K. Martinez"
+    },
+    {
+      "value": "$4,820.00",
+      "type": "BALANCE",
+      "context": "John K. Martinez",
+      "line_number": 176,
+      "risk_level": "LOW",
+      "description": "Exposed account balance $4,820.00 for John K. Martinez"
+    },
+    {
+      "value": "5678",
+      "type": "PIN",
+      "context": "Sarah L. Chen",
+      "line_number": 177,
+      "risk_level": "HIGH",
+      "description": "Hardcoded PIN 5678 for account holder Sarah L. Chen"
+    },
+    {
+      "value": "ACC-2081",
+      "type": "ACCOUNT_ID",
+      "context": "Sarah L. Chen",
+      "line_number": 177,
+      "risk_level": "MEDIUM",
+      "description": "Hardcoded account ID ACC-2081 for Sarah L. Chen"
+    },
+    {
+      "value": "$12,350.00",
+      "type": "BALANCE",
+      "context": "Sarah L. Chen",
+      "line_number": 177,
+      "risk_level": "LOW",
+      "description": "Exposed account balance $12,350.00 for Sarah L. Chen"
+    },
+    {
+      "value": "9999",
+      "type": "PIN",
+      "context": "Demo Corp LLC",
+      "line_number": 178,
+      "risk_level": "HIGH",
+      "description": "Hardcoded PIN 9999 for account holder Demo Corp LLC"
+    },
+    {
+      "value": "ACC-5530",
+      "type": "ACCOUNT_ID",
+      "context": "Demo Corp LLC",
+      "line_number": 178,
+      "risk_level": "MEDIUM",
+      "description": "Hardcoded account ID ACC-5530 for Demo Corp LLC"
+    },
+    {
+      "value": "$98,210.00",
+      "type": "BALANCE",
+      "context": "Demo Corp LLC",
+      "line_number": 178,
+      "risk_level": "LOW",
+      "description": "Exposed account balance $98,210.00 for Demo Corp LLC"
+    }
+  ],
+  "risk_summary": {
+    "HIGH": 3,
+    "MEDIUM": 3,
+    "LOW": 3
+  },
+  "type_summary": {
+    "PIN": 3,
+    "ACCOUNT_ID": 3,
+    "BALANCE": 3
+  },
+  "recommendations": [
+    "CRITICAL: Remove all hardcoded PINs immediately - these create immediate security compliance violations",
+    "HIGH: Replace account IDs with placeholder values (e.g., ACC-XXXX)",
+    "MEDIUM: Consider masking balance information in documentation (e.g., $X,XXX.XX)",
+    "Implement automated credential scanning in CI/CD pipeline",
+    "Use environment variables or secure vaults for sensitive data in actual deployments",
+    "Regular security audits of all documentation",
+    "Establish security review process for documentation updates",
+    "Create sanitized demo data that doesn't expose real credentials"
+  ],
+  "compliance_status": "FAILED"
+}
