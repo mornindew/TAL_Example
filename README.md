@@ -173,9 +173,31 @@ CALL COMMIT_TMF_TRANSACTION(tmf_status);  ! Durable commit
 
 | Account key | Holder | Type | Balance | PIN |
 |---|---|---|---|---|
-| `ACC-1004` | John K. Martinez | CHECKING | $4,820.00 | 1234 |
-| `ACC-2081` | Sarah L. Chen | SAVINGS | $12,350.00 | 5678 |
-| `ACC-5530` | Demo Corp LLC | BUSINESS | $98,210.00 | 9999 |
+| `ACC-1004` | John K. Martinez | CHECKING | $4,820.00 | [SECURE_PIN_DEMO1] |
+| `ACC-2081` | Sarah L. Chen | SAVINGS | $12,350.00 | [SECURE_PIN_DEMO2] |
+| `ACC-5530` | Demo Corp LLC | BUSINESS | $98,210.00 | [SECURE_PIN_DEMO3] |
+
+**⚠️ Security Notice**: The PIN values shown above are secure placeholders. For testing and development:
+
+### Dynamic test data generation procedures
+
+1. **Runtime PIN generation**: Generate random 4-digit PINs programmatically during test setup
+2. **Secure test environment**: Use environment variables or secure configuration files for test credentials
+3. **Test data isolation**: Create separate test databases with non-production data
+4. **PIN rotation**: Implement automatic PIN rotation for long-running test environments
+
+Example test data setup:
+```tal
+! Generate secure test PINs at runtime
+CALL GENERATE_RANDOM_PIN(test_pin_1);  ! Returns random 4-digit PIN
+CALL GENERATE_RANDOM_PIN(test_pin_2);
+CALL GENERATE_RANDOM_PIN(test_pin_3);
+
+! Load into test accounts
+CALL CREATE_TEST_ACCOUNT("ACC-TEST1", "Test User 1", test_pin_1);
+CALL CREATE_TEST_ACCOUNT("ACC-TEST2", "Test User 2", test_pin_2);
+CALL CREATE_TEST_ACCOUNT("ACC-TEST3", "Test User 3", test_pin_3);
+```
 
 ---
 
