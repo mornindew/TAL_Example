@@ -1,0 +1,58 @@
+🔍 Starting credential scan of README.md...
+
+📊 SECURITY SCAN RESULTS
+==================================================
+Total violations found: 9
+Compliance status: FAILED
+
+Risk breakdown:
+  HIGH: 3 violations
+  MEDIUM: 3 violations
+  LOW: 3 violations
+
+Violation types:
+  PIN: 3 instances
+  ACCOUNT_ID: 3 instances
+  BALANCE: 3 instances
+
+🚨 DETAILED FINDINGS
+==================================================
+🔴 Line 176: Hardcoded PIN 1234 for account holder John K. Martinez
+   Type: PIN, Risk: HIGH, Value: 1234
+
+🟡 Line 176: Hardcoded account ID ACC-1004 for John K. Martinez
+   Type: ACCOUNT_ID, Risk: MEDIUM, Value: ACC-1004
+
+🟢 Line 176: Exposed account balance $4,820.00 for John K. Martinez
+   Type: BALANCE, Risk: LOW, Value: $4,820.00
+
+🔴 Line 177: Hardcoded PIN 5678 for account holder Sarah L. Chen
+   Type: PIN, Risk: HIGH, Value: 5678
+
+🟡 Line 177: Hardcoded account ID ACC-2081 for Sarah L. Chen
+   Type: ACCOUNT_ID, Risk: MEDIUM, Value: ACC-2081
+
+🟢 Line 177: Exposed account balance $12,350.00 for Sarah L. Chen
+   Type: BALANCE, Risk: LOW, Value: $12,350.00
+
+🔴 Line 178: Hardcoded PIN 9999 for account holder Demo Corp LLC
+   Type: PIN, Risk: HIGH, Value: 9999
+
+🟡 Line 178: Hardcoded account ID ACC-5530 for Demo Corp LLC
+   Type: ACCOUNT_ID, Risk: MEDIUM, Value: ACC-5530
+
+🟢 Line 178: Exposed account balance $98,210.00 for Demo Corp LLC
+   Type: BALANCE, Risk: LOW, Value: $98,210.00
+
+💡 RECOMMENDATIONS
+==================================================
+1. CRITICAL: Remove all hardcoded PINs immediately - these create immediate security compliance violations
+2. HIGH: Replace account IDs with placeholder values (e.g., ACC-XXXX)
+3. MEDIUM: Consider masking balance information in documentation (e.g., $X,XXX.XX)
+4. Implement automated credential scanning in CI/CD pipeline
+5. Use environment variables or secure vaults for sensitive data in actual deployments
+6. Regular security audits of all documentation
+7. Establish security review process for documentation updates
+8. Create sanitized demo data that doesn't expose real credentials
+
+📄 Detailed report saved to: security_violation_report.json
