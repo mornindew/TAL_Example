@@ -1,0 +1,1063 @@
+openapi: 3.0.3
+info:
+  title: Audit Service API
+  description: |
+    Audit and compliance service for the ATM transaction processing system.
+    Provides structured logging, audit trails, compliance reporting, and real-time monitoring.
+    
+    This service handles:
+    - Structured logging with JSON formatting
+    - Comprehensive audit trails for all system events
+    - Compliance reporting for regulatory requirements (SOX, PCI DSS)
+    - Real-time security event monitoring and fraud detection
+    - Data retention policies and archival
+    - Search and analytics capabilities for audit data
+    - Automated compliance report generation
+  version: 1.0.0
+  contact:
+    name: ATM Platform Team
+    email: platform@bank.com
+  license:
+    name: Proprietary
+    url: https://bank.com/licenses
+
+servers:
+  - url: https://audit-service.atm.bank.com/v1
+    description: Production environment
+  - url: https://audit-service-staging.atm.bank.com/v1
+    description: Staging environment
+
+security:
+  - BearerAuth: []
+
+paths:
+  /audit/events:
+    post:
+      summary: Create audit event
+      description: |
+        Creates a new audit event with structured logging format.
+        Supports various event types including authentication, transactions, and security events.
+      operationId: createAuditEvent
+      tags:
+        - Audit Events
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditEventRequest'
+      responses:
+        '201':
+          description: Audit event created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventResponse'
+        '400':
+          description: Invalid audit event data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    get:
+      summary: Search audit events
+      description: |
+        Searches audit events with advanced filtering and full-text search capabilities.
+        Supports filtering by event type, date range, account, and custom metadata.
+      operationId: searchAuditEvents
+      tags:
+        - Audit Events
+      parameters:
+        - name: eventType
+          in: query
+          description: Filter by event type
+          schema:
+            type: string
+            enum: [AUTHENTICATION, TRANSACTION, SECURITY, ADMINISTRATIVE, SYSTEM]
+        - name: subType
+          in: query
+          description: Filter by event subtype
+          schema:
+            type: string
+        - name: accountId
+          in: query
+          description: Filter by account ID
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+        - name: userId
+          in: query
+          description: Filter by user ID
+          schema:
+            type: string
+        - name: terminalId
+          in: query
+          description: Filter by terminal ID
+          schema:
+            type: string
+        - name: severity
+          in: query
+          description: Filter by event severity
+          schema:
+            type: string
+            enum: [LOW, MEDIUM, HIGH, CRITICAL]
+        - name: fromDate
+          in: query
+          description: Start date for event range
+          schema:
+            type: string
+            format: date-time
+        - name: toDate
+          in: query
+          description: End date for event range
+          schema:
+            type: string
+            format: date-time
+        - name: query
+          in: query
+          description: Full-text search query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Maximum number of results
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+        - name: offset
+          in: query
+          description: Number of results to skip
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: sortBy
+          in: query
+          description: Sort field
+          schema:
+            type: string
+            enum: [timestamp, severity, eventType]
+            default: timestamp
+        - name: sortOrder
+          in: query
+          description: Sort order
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: Audit events retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventSearchResponse'
+
+  /audit/events/{eventId}:
+    get:
+      summary: Get audit event details
+      description: Retrieves detailed information about a specific audit event
+      operationId: getAuditEvent
+      tags:
+        - Audit Events
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Audit event details retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventDetailResponse'
+        '404':
+          description: Audit event not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /audit/trails/{entityType}/{entityId}:
+    get:
+      summary: Get audit trail
+      description: |
+        Retrieves complete audit trail for a specific entity (account, transaction, user).
+        Provides chronological history of all events related to the entity.
+      operationId: getAuditTrail
+      tags:
+        - Audit Trails
+      parameters:
+        - name: entityType
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [account, transaction, user, session]
+        - name: entityId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: fromDate
+          in: query
+          description: Start date for trail
+          schema:
+            type: string
+            format: date-time
+        - name: toDate
+          in: query
+          description: End date for trail
+          schema:
+            type: string
+            format: date-time
+        - name: includeMetadata
+          in: query
+          description: Include detailed metadata
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Audit trail retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditTrailResponse'
+
+  /compliance/reports:
+    get:
+      summary: List compliance reports
+      description: |
+        Lists available compliance reports with filtering and pagination.
+        Supports various regulatory frameworks and report types.
+      operationId: listComplianceReports
+      tags:
+        - Compliance Reporting
+      parameters:
+        - name: reportType
+          in: query
+          description: Filter by report type
+          schema:
+            type: string
+            enum: [SOX, PCI_DSS, TRANSACTION_SUMMARY, SECURITY_EVENTS, USER_ACCESS]
+        - name: status
+          in: query
+          description: Filter by report status
+          schema:
+            type: string
+            enum: [PENDING, GENERATING, COMPLETED, FAILED]
+        - name: fromDate
+          in: query
+          description: Start date for report period
+          schema:
+            type: string
+            format: date
+        - name: toDate
+          in: query
+          description: End date for report period
+          schema:
+            type: string
+            format: date
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Compliance reports listed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceReportListResponse'
+
+    post:
+      summary: Generate compliance report
+      description: |
+        Initiates generation of a new compliance report.
+        Supports automated and on-demand report generation.
+      operationId: generateComplianceReport
+      tags:
+        - Compliance Reporting
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ComplianceReportRequest'
+      responses:
+        '202':
+          description: Report generation initiated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceReportResponse'
+        '400':
+          description: Invalid report request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /compliance/reports/{reportId}:
+    get:
+      summary: Get compliance report
+      description: Retrieves a specific compliance report with download options
+      operationId: getComplianceReport
+      tags:
+        - Compliance Reporting
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: format
+          in: query
+          description: Report format
+          schema:
+            type: string
+            enum: [JSON, PDF, CSV, XLSX]
+            default: JSON
+      responses:
+        '200':
+          description: Compliance report retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceReportDetailResponse'
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            text/csv:
+              schema:
+                type: string
+        '404':
+          description: Report not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /security/alerts:
+    get:
+      summary: List security alerts
+      description: |
+        Lists security alerts and anomalies detected by the monitoring system.
+        Includes fraud detection alerts and suspicious activity notifications.
+      operationId: listSecurityAlerts
+      tags:
+        - Security Monitoring
+      parameters:
+        - name: severity
+          in: query
+          description: Filter by alert severity
+          schema:
+            type: string
+            enum: [LOW, MEDIUM, HIGH, CRITICAL]
+        - name: status
+          in: query
+          description: Filter by alert status
+          schema:
+            type: string
+            enum: [OPEN, INVESTIGATING, RESOLVED, FALSE_POSITIVE]
+        - name: alertType
+          in: query
+          description: Filter by alert type
+          schema:
+            type: string
+            enum: [FRAUD_DETECTION, UNUSUAL_ACTIVITY, FAILED_AUTHENTICATION, SYSTEM_ANOMALY]
+        - name: fromDate
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: toDate
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Security alerts listed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityAlertListResponse'
+
+    post:
+      summary: Create security alert
+      description: Creates a new security alert for suspicious activity or anomalies
+      operationId: createSecurityAlert
+      tags:
+        - Security Monitoring
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecurityAlertRequest'
+      responses:
+        '201':
+          description: Security alert created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityAlertResponse'
+
+  /security/alerts/{alertId}:
+    get:
+      summary: Get security alert details
+      description: Retrieves detailed information about a specific security alert
+      operationId: getSecurityAlert
+      tags:
+        - Security Monitoring
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Security alert details retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityAlertDetailResponse'
+
+    patch:
+      summary: Update security alert
+      description: Updates security alert status and investigation notes
+      operationId: updateSecurityAlert
+      tags:
+        - Security Monitoring
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecurityAlertUpdateRequest'
+      responses:
+        '200':
+          description: Security alert updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityAlertResponse'
+
+  /retention/policies:
+    get:
+      summary: Get data retention policies
+      description: Retrieves current data retention policies for different event types
+      operationId: getRetentionPolicies
+      tags:
+        - Data Management
+      responses:
+        '200':
+          description: Retention policies retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetentionPoliciesResponse'
+
+  /analytics/dashboard:
+    get:
+      summary: Get audit analytics dashboard
+      description: |
+        Retrieves analytics data for audit dashboard including metrics and trends.
+        Provides insights into system usage, security events, and compliance status.
+      operationId: getAuditAnalytics
+      tags:
+        - Analytics
+      parameters:
+        - name: timeRange
+          in: query
+          description: Time range for analytics
+          schema:
+            type: string
+            enum: [1h, 24h, 7d, 30d, 90d]
+            default: 24h
+        - name: metrics
+          in: query
+          description: Specific metrics to include
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [event_volume, security_alerts, compliance_status, error_rates]
+      responses:
+        '200':
+          description: Analytics data retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsDashboardResponse'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    AuditEventRequest:
+      type: object
+      required:
+        - eventType
+        - subType
+        - timestamp
+        - source
+      properties:
+        eventType:
+          type: string
+          enum: [AUTHENTICATION, TRANSACTION, SECURITY, ADMINISTRATIVE, SYSTEM]
+        subType:
+          type: string
+          description: Specific event subtype
+          example: "LOGIN_SUCCESS"
+        timestamp:
+          type: string
+          format: date-time
+        source:
+          type: string
+          description: Source system or service
+        severity:
+          type: string
+          enum: [LOW, MEDIUM, HIGH, CRITICAL]
+          default: MEDIUM
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        userId:
+          type: string
+        sessionId:
+          type: string
+          format: uuid
+        terminalId:
+          type: string
+        transactionId:
+          type: string
+          format: uuid
+        description:
+          type: string
+          maxLength: 500
+        metadata:
+          type: object
+          description: Additional structured data
+        correlationId:
+          type: string
+          format: uuid
+          description: Correlation ID for distributed tracing
+
+    AuditEventResponse:
+      type: object
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+        subType:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        severity:
+          type: string
+        status:
+          type: string
+          enum: [RECORDED, PROCESSING, ARCHIVED]
+        retentionUntil:
+          type: string
+          format: date-time
+          description: When this event will be archived/deleted
+
+    AuditEventSearchResponse:
+      type: object
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEventResponse'
+        pagination:
+          type: object
+          properties:
+            total:
+              type: integer
+            limit:
+              type: integer
+            offset:
+              type: integer
+            hasMore:
+              type: boolean
+        aggregations:
+          type: object
+          description: Aggregated statistics
+          properties:
+            eventTypeCounts:
+              type: object
+              additionalProperties:
+                type: integer
+            severityCounts:
+              type: object
+              additionalProperties:
+                type: integer
+
+    AuditEventDetailResponse:
+      allOf:
+        - $ref: '#/components/schemas/AuditEventResponse'
+        - type: object
+          properties:
+            fullMetadata:
+              type: object
+              description: Complete event metadata
+            relatedEvents:
+              type: array
+              description: Related audit events
+              items:
+                type: object
+                properties:
+                  eventId:
+                    type: string
+                    format: uuid
+                  eventType:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+                  relationship:
+                    type: string
+                    enum: [PARENT, CHILD, SIBLING, RELATED]
+
+    AuditTrailResponse:
+      type: object
+      properties:
+        entityType:
+          type: string
+        entityId:
+          type: string
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEventResponse'
+        summary:
+          type: object
+          properties:
+            totalEvents:
+              type: integer
+            dateRange:
+              type: object
+              properties:
+                from:
+                  type: string
+                  format: date-time
+                to:
+                  type: string
+                  format: date-time
+            eventTypeCounts:
+              type: object
+              additionalProperties:
+                type: integer
+
+    ComplianceReportRequest:
+      type: object
+      required:
+        - reportType
+        - periodStart
+        - periodEnd
+      properties:
+        reportType:
+          type: string
+          enum: [SOX, PCI_DSS, TRANSACTION_SUMMARY, SECURITY_EVENTS, USER_ACCESS]
+        periodStart:
+          type: string
+          format: date
+        periodEnd:
+          type: string
+          format: date
+        filters:
+          type: object
+          description: Additional filters for the report
+          properties:
+            accountIds:
+              type: array
+              items:
+                type: string
+            eventTypes:
+              type: array
+              items:
+                type: string
+            severityLevels:
+              type: array
+              items:
+                type: string
+        format:
+          type: string
+          enum: [JSON, PDF, CSV, XLSX]
+          default: PDF
+        deliveryMethod:
+          type: string
+          enum: [DOWNLOAD, EMAIL, SFTP]
+          default: DOWNLOAD
+        recipients:
+          type: array
+          items:
+            type: string
+            format: email
+
+    ComplianceReportResponse:
+      type: object
+      properties:
+        reportId:
+          type: string
+          format: uuid
+        reportType:
+          type: string
+        status:
+          type: string
+          enum: [PENDING, GENERATING, COMPLETED, FAILED]
+        periodStart:
+          type: string
+          format: date
+        periodEnd:
+          type: string
+          format: date
+        createdAt:
+          type: string
+          format: date-time
+        estimatedCompletionTime:
+          type: string
+          format: date-time
+        downloadUrl:
+          type: string
+          format: uri
+          description: Available when status is COMPLETED
+
+    ComplianceReportListResponse:
+      type: object
+      properties:
+        reports:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComplianceReportResponse'
+        pagination:
+          type: object
+          properties:
+            total:
+              type: integer
+            limit:
+              type: integer
+            offset:
+              type: integer
+            hasMore:
+              type: boolean
+
+    ComplianceReportDetailResponse:
+      allOf:
+        - $ref: '#/components/schemas/ComplianceReportResponse'
+        - type: object
+          properties:
+            summary:
+              type: object
+              description: Report summary statistics
+            data:
+              type: object
+              description: Report data (format depends on report type)
+            metadata:
+              type: object
+              properties:
+                generatedBy:
+                  type: string
+                dataSourcesUsed:
+                  type: array
+                  items:
+                    type: string
+                qualityMetrics:
+                  type: object
+
+    SecurityAlertRequest:
+      type: object
+      required:
+        - alertType
+        - severity
+        - description
+      properties:
+        alertType:
+          type: string
+          enum: [FRAUD_DETECTION, UNUSUAL_ACTIVITY, FAILED_AUTHENTICATION, SYSTEM_ANOMALY]
+        severity:
+          type: string
+          enum: [LOW, MEDIUM, HIGH, CRITICAL]
+        description:
+          type: string
+          maxLength: 1000
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        userId:
+          type: string
+        terminalId:
+          type: string
+        relatedEvents:
+          type: array
+          items:
+            type: string
+            format: uuid
+        metadata:
+          type: object
+          description: Alert-specific metadata
+        autoGenerated:
+          type: boolean
+          default: false
+          description: Whether alert was automatically generated
+
+    SecurityAlertResponse:
+      type: object
+      properties:
+        alertId:
+          type: string
+          format: uuid
+        alertType:
+          type: string
+        severity:
+          type: string
+        status:
+          type: string
+          enum: [OPEN, INVESTIGATING, RESOLVED, FALSE_POSITIVE]
+        description:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        assignedTo:
+          type: string
+          description: User assigned to investigate
+        resolutionNotes:
+          type: string
+
+    SecurityAlertListResponse:
+      type: object
+      properties:
+        alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecurityAlertResponse'
+        pagination:
+          type: object
+          properties:
+            total:
+              type: integer
+            limit:
+              type: integer
+            offset:
+              type: integer
+            hasMore:
+              type: boolean
+        summary:
+          type: object
+          properties:
+            openAlerts:
+              type: integer
+            criticalAlerts:
+              type: integer
+            averageResolutionTime:
+              type: number
+              format: float
+              description: Average resolution time in hours
+
+    SecurityAlertDetailResponse:
+      allOf:
+        - $ref: '#/components/schemas/SecurityAlertResponse'
+        - type: object
+          properties:
+            relatedEvents:
+              type: array
+              items:
+                $ref: '#/components/schemas/AuditEventResponse'
+            investigationHistory:
+              type: array
+              items:
+                type: object
+                properties:
+                  timestamp:
+                    type: string
+                    format: date-time
+                  action:
+                    type: string
+                  user:
+                    type: string
+                  notes:
+                    type: string
+
+    SecurityAlertUpdateRequest:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [OPEN, INVESTIGATING, RESOLVED, FALSE_POSITIVE]
+        assignedTo:
+          type: string
+        resolutionNotes:
+          type: string
+        investigationNotes:
+          type: string
+
+    RetentionPoliciesResponse:
+      type: object
+      properties:
+        policies:
+          type: array
+          items:
+            type: object
+            properties:
+              eventType:
+                type: string
+              retentionPeriod:
+                type: string
+                description: Retention period (e.g., "7 years", "3 years")
+              archivalPolicy:
+                type: string
+                enum: [DELETE, ARCHIVE_COLD, ARCHIVE_GLACIER]
+              complianceRequirement:
+                type: string
+                description: Regulatory requirement driving retention
+
+    AnalyticsDashboardResponse:
+      type: object
+      properties:
+        timeRange:
+          type: string
+        generatedAt:
+          type: string
+          format: date-time
+        metrics:
+          type: object
+          properties:
+            eventVolume:
+              type: object
+              properties:
+                total:
+                  type: integer
+                byType:
+                  type: object
+                  additionalProperties:
+                    type: integer
+                trend:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      timestamp:
+                        type: string
+                        format: date-time
+                      count:
+                        type: integer
+            securityAlerts:
+              type: object
+              properties:
+                total:
+                  type: integer
+                open:
+                  type: integer
+                critical:
+                  type: integer
+                resolved:
+                  type: integer
+            complianceStatus:
+              type: object
+              properties:
+                overallScore:
+                  type: number
+                  format: float
+                  minimum: 0
+                  maximum: 100
+                byFramework:
+                  type: object
+                  additionalProperties:
+                    type: number
+            errorRates:
+              type: object
+              properties:
+                overall:
+                  type: number
+                  format: float
+                byService:
+                  type: object
+                  additionalProperties:
+                    type: number
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Error code
+        message:
+          type: string
+          description: Human-readable error message
+        details:
+          type: string
+          description: Additional error details
+        timestamp:
+          type: string
+          format: date-time
+        correlationId:
+          type: string
+          format: uuid
+
+tags:
+  - name: Audit Events
+    description: Core audit event management
+  - name: Audit Trails
+    description: Entity-specific audit trail operations
+  - name: Compliance Reporting
+    description: Regulatory compliance report generation
+  - name: Security Monitoring
+    description: Security alert and monitoring operations
+  - name: Data Management
+    description: Data retention and lifecycle management
+  - name: Analytics
+    description: Audit analytics and dashboard operations

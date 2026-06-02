@@ -1,0 +1,796 @@
+openapi: 3.0.3
+info:
+  title: Transaction Service API
+  description: |
+    Transaction processing service for the ATM transaction processing system.
+    Provides distributed transaction handling, business rule enforcement, and saga pattern implementation.
+    
+    This service handles:
+    - Transaction processing (debit, credit, transfer)
+    - Distributed transaction coordination using Saga pattern
+    - Business rule enforcement and validation
+    - Transaction limits and velocity controls
+    - Event sourcing for complete audit trails
+    - Compensation logic for failed transactions
+    - Idempotency for duplicate prevention
+  version: 1.0.0
+  contact:
+    name: ATM Platform Team
+    email: platform@bank.com
+  license:
+    name: Proprietary
+    url: https://bank.com/licenses
+
+servers:
+  - url: https://transaction-service.atm.bank.com/v1
+    description: Production environment
+  - url: https://transaction-service-staging.atm.bank.com/v1
+    description: Staging environment
+
+security:
+  - BearerAuth: []
+
+paths:
+  /transactions:
+    post:
+      summary: Initiate transaction
+      description: |
+        Initiates a new transaction using the Saga pattern for distributed coordination.
+        Supports withdrawal, deposit, and transfer operations with automatic compensation.
+      operationId: initiateTransaction
+      tags:
+        - Transaction Processing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransactionRequest'
+      responses:
+        '202':
+          description: Transaction initiated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResponse'
+        '400':
+          description: Invalid transaction request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Business rule violation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    get:
+      summary: List transactions
+      description: |
+        Retrieves transaction history with filtering and pagination.
+        Supports querying by account, date range, and transaction type.
+      operationId: listTransactions
+      tags:
+        - Transaction Processing
+      parameters:
+        - name: accountId
+          in: query
+          description: Filter by account ID
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+        - name: type
+          in: query
+          description: Filter by transaction type
+          schema:
+            type: string
+            enum: [WITHDRAWAL, DEPOSIT, TRANSFER]
+        - name: status
+          in: query
+          description: Filter by transaction status
+          schema:
+            type: string
+            enum: [PENDING, COMPLETED, FAILED, CANCELLED]
+        - name: fromDate
+          in: query
+          description: Start date for transaction range
+          schema:
+            type: string
+            format: date
+        - name: toDate
+          in: query
+          description: End date for transaction range
+          schema:
+            type: string
+            format: date
+        - name: limit
+          in: query
+          description: Maximum number of results
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          description: Number of results to skip
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Transaction list retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionListResponse'
+
+  /transactions/{transactionId}:
+    get:
+      summary: Get transaction details
+      description: |
+        Retrieves detailed information about a specific transaction including saga state.
+        Provides complete audit trail and compensation history.
+      operationId: getTransaction
+      tags:
+        - Transaction Processing
+      parameters:
+        - name: transactionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Transaction details retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionDetailResponse'
+        '404':
+          description: Transaction not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /transactions/{transactionId}/cancel:
+    post:
+      summary: Cancel transaction
+      description: |
+        Cancels a pending transaction and triggers compensation if necessary.
+        Uses saga compensation logic to reverse any completed steps.
+      operationId: cancelTransaction
+      tags:
+        - Transaction Processing
+      parameters:
+        - name: transactionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelTransactionRequest'
+      responses:
+        '200':
+          description: Transaction cancelled successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResponse'
+        '409':
+          description: Transaction cannot be cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /transactions/withdraw:
+    post:
+      summary: Process withdrawal
+      description: |
+        Processes an ATM withdrawal transaction with distributed coordination.
+        Validates limits, checks balance, and coordinates with account service.
+      operationId: processWithdrawal
+      tags:
+        - Transaction Types
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WithdrawalRequest'
+      responses:
+        '202':
+          description: Withdrawal initiated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResponse'
+        '422':
+          description: Insufficient funds or limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /transactions/deposit:
+    post:
+      summary: Process deposit
+      description: |
+        Processes an ATM deposit transaction with validation and coordination.
+        Handles cash and check deposits with appropriate holds.
+      operationId: processDeposit
+      tags:
+        - Transaction Types
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepositRequest'
+      responses:
+        '202':
+          description: Deposit initiated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResponse'
+        '422':
+          description: Deposit limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /transactions/transfer:
+    post:
+      summary: Process transfer
+      description: |
+        Processes an inter-account transfer with distributed transaction coordination.
+        Implements two-phase commit across source and destination accounts.
+      operationId: processTransfer
+      tags:
+        - Transaction Types
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRequest'
+      responses:
+        '202':
+          description: Transfer initiated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResponse'
+        '422':
+          description: Transfer validation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /transactions/limits/{accountId}:
+    get:
+      summary: Get transaction limits
+      description: |
+        Retrieves current transaction limits and usage for an account.
+        Includes daily, weekly, and monthly limits with current usage.
+      operationId: getTransactionLimits
+      tags:
+        - Limits and Controls
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^ACC-[0-9]{4}$'
+      responses:
+        '200':
+          description: Transaction limits retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionLimitsResponse'
+
+  /transactions/saga/{sagaId}:
+    get:
+      summary: Get saga state
+      description: |
+        Retrieves the current state of a transaction saga including all steps.
+        Provides detailed information about saga execution and compensation.
+      operationId: getSagaState
+      tags:
+        - Saga Management
+      parameters:
+        - name: sagaId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Saga state retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SagaStateResponse'
+        '404':
+          description: Saga not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /transactions/events:
+    post:
+      summary: Publish transaction event
+      description: Publishes transaction-related events to the event bus
+      operationId: publishTransactionEvent
+      tags:
+        - Events
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransactionEvent'
+      responses:
+        '202':
+          description: Event published successfully
+        '400':
+          description: Invalid event data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    TransactionRequest:
+      type: object
+      required:
+        - type
+        - accountId
+        - amount
+      properties:
+        type:
+          type: string
+          enum: [WITHDRAWAL, DEPOSIT, TRANSFER]
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+          description: Source account for the transaction
+        destinationAccountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+          description: Destination account (for transfers only)
+        amount:
+          type: number
+          format: decimal
+          minimum: 0.01
+          maximum: 50000.00
+          description: Transaction amount
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          default: "USD"
+        description:
+          type: string
+          maxLength: 100
+          description: Transaction description
+        terminalId:
+          type: string
+          description: ATM terminal identifier
+        idempotencyKey:
+          type: string
+          format: uuid
+          description: Unique key to prevent duplicate transactions
+        metadata:
+          type: object
+          description: Additional transaction metadata
+
+    TransactionResponse:
+      type: object
+      properties:
+        transactionId:
+          type: string
+          format: uuid
+        sagaId:
+          type: string
+          format: uuid
+          description: Saga identifier for distributed coordination
+        status:
+          type: string
+          enum: [PENDING, COMPLETED, FAILED, CANCELLED]
+        type:
+          type: string
+          enum: [WITHDRAWAL, DEPOSIT, TRANSFER]
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        destinationAccountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        amount:
+          type: number
+          format: decimal
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        createdAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+        estimatedCompletionTime:
+          type: string
+          format: date-time
+          description: Estimated completion time for pending transactions
+
+    WithdrawalRequest:
+      type: object
+      required:
+        - accountId
+        - amount
+      properties:
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        amount:
+          type: number
+          format: decimal
+          minimum: 20.00
+          maximum: 1000.00
+          description: Withdrawal amount (must be multiple of $20)
+        terminalId:
+          type: string
+          description: ATM terminal identifier
+        idempotencyKey:
+          type: string
+          format: uuid
+
+    DepositRequest:
+      type: object
+      required:
+        - accountId
+        - amount
+        - depositType
+      properties:
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        amount:
+          type: number
+          format: decimal
+          minimum: 0.01
+          maximum: 50000.00
+        depositType:
+          type: string
+          enum: [CASH, CHECK]
+        checkNumber:
+          type: string
+          description: Check number (required for check deposits)
+        terminalId:
+          type: string
+        idempotencyKey:
+          type: string
+          format: uuid
+
+    TransferRequest:
+      type: object
+      required:
+        - sourceAccountId
+        - destinationAccountId
+        - amount
+      properties:
+        sourceAccountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        destinationAccountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        amount:
+          type: number
+          format: decimal
+          minimum: 0.01
+          maximum: 25000.00
+        description:
+          type: string
+          maxLength: 100
+        terminalId:
+          type: string
+        idempotencyKey:
+          type: string
+          format: uuid
+
+    CancelTransactionRequest:
+      type: object
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          enum: [USER_CANCELLED, TIMEOUT, SYSTEM_ERROR, FRAUD_DETECTED]
+        description:
+          type: string
+          maxLength: 200
+
+    TransactionListResponse:
+      type: object
+      properties:
+        transactions:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransactionResponse'
+        pagination:
+          type: object
+          properties:
+            total:
+              type: integer
+            limit:
+              type: integer
+            offset:
+              type: integer
+            hasMore:
+              type: boolean
+
+    TransactionDetailResponse:
+      allOf:
+        - $ref: '#/components/schemas/TransactionResponse'
+        - type: object
+          properties:
+            sagaSteps:
+              type: array
+              description: Detailed saga execution steps
+              items:
+                type: object
+                properties:
+                  stepId:
+                    type: string
+                  stepName:
+                    type: string
+                  status:
+                    type: string
+                    enum: [PENDING, COMPLETED, FAILED, COMPENSATED]
+                  startedAt:
+                    type: string
+                    format: date-time
+                  completedAt:
+                    type: string
+                    format: date-time
+                  compensatedAt:
+                    type: string
+                    format: date-time
+                  error:
+                    type: string
+            auditTrail:
+              type: array
+              description: Complete audit trail
+              items:
+                type: object
+                properties:
+                  timestamp:
+                    type: string
+                    format: date-time
+                  action:
+                    type: string
+                  actor:
+                    type: string
+                  details:
+                    type: object
+
+    TransactionLimitsResponse:
+      type: object
+      properties:
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        limits:
+          type: object
+          properties:
+            withdrawal:
+              type: object
+              properties:
+                daily:
+                  type: object
+                  properties:
+                    limit:
+                      type: number
+                      format: decimal
+                    used:
+                      type: number
+                      format: decimal
+                    remaining:
+                      type: number
+                      format: decimal
+                weekly:
+                  type: object
+                  properties:
+                    limit:
+                      type: number
+                      format: decimal
+                    used:
+                      type: number
+                      format: decimal
+                    remaining:
+                      type: number
+                      format: decimal
+                perTransaction:
+                  type: number
+                  format: decimal
+            deposit:
+              type: object
+              properties:
+                daily:
+                  type: object
+                  properties:
+                    limit:
+                      type: number
+                      format: decimal
+                    used:
+                      type: number
+                      format: decimal
+                    remaining:
+                      type: number
+                      format: decimal
+                perTransaction:
+                  type: number
+                  format: decimal
+            transfer:
+              type: object
+              properties:
+                daily:
+                  type: object
+                  properties:
+                    limit:
+                      type: number
+                      format: decimal
+                    used:
+                      type: number
+                      format: decimal
+                    remaining:
+                      type: number
+                      format: decimal
+                perTransaction:
+                  type: number
+                  format: decimal
+
+    SagaStateResponse:
+      type: object
+      properties:
+        sagaId:
+          type: string
+          format: uuid
+        transactionId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [RUNNING, COMPLETED, FAILED, COMPENSATING, COMPENSATED]
+        currentStep:
+          type: string
+          description: Currently executing step
+        steps:
+          type: array
+          items:
+            type: object
+            properties:
+              stepId:
+                type: string
+              stepName:
+                type: string
+              stepType:
+                type: string
+                enum: [ACTION, COMPENSATION]
+              status:
+                type: string
+                enum: [PENDING, RUNNING, COMPLETED, FAILED]
+              retryCount:
+                type: integer
+              maxRetries:
+                type: integer
+              nextRetryAt:
+                type: string
+                format: date-time
+              error:
+                type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    TransactionEvent:
+      type: object
+      required:
+        - eventType
+        - timestamp
+        - transactionId
+      properties:
+        eventType:
+          type: string
+          enum:
+            - TRANSACTION_INITIATED
+            - TRANSACTION_COMPLETED
+            - TRANSACTION_FAILED
+            - TRANSACTION_CANCELLED
+            - SAGA_STARTED
+            - SAGA_COMPLETED
+            - SAGA_FAILED
+            - COMPENSATION_STARTED
+            - COMPENSATION_COMPLETED
+        timestamp:
+          type: string
+          format: date-time
+        transactionId:
+          type: string
+          format: uuid
+        sagaId:
+          type: string
+          format: uuid
+        accountId:
+          type: string
+          pattern: '^ACC-[0-9]{4}$'
+        amount:
+          type: number
+          format: decimal
+        metadata:
+          type: object
+          description: Event-specific data
+        correlationId:
+          type: string
+          format: uuid
+          description: Correlation ID for distributed tracing
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Error code
+        message:
+          type: string
+          description: Human-readable error message
+        details:
+          type: string
+          description: Additional error details
+        timestamp:
+          type: string
+          format: date-time
+        correlationId:
+          type: string
+          format: uuid
+
+tags:
+  - name: Transaction Processing
+    description: Core transaction processing operations
+  - name: Transaction Types
+    description: Specific transaction type operations
+  - name: Limits and Controls
+    description: Transaction limits and velocity controls
+  - name: Saga Management
+    description: Distributed transaction saga management
+  - name: Events
+    description: Event publishing for transaction events
