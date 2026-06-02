@@ -1,0 +1,45 @@
+test_business_metrics_defined (test_observability_requirements.TestObservabilityRequirements.test_business_metrics_defined)
+Test that business metrics are properly defined. ... ok
+test_compliance_requirements_addressed (test_observability_requirements.TestObservabilityRequirements.test_compliance_requirements_addressed)
+Test that compliance and audit requirements are addressed. ... ok
+test_distributed_tracing_specified (test_observability_requirements.TestObservabilityRequirements.test_distributed_tracing_specified)
+Test that distributed tracing requirements are specified. ... ok
+test_document_has_required_sections (test_observability_requirements.TestObservabilityRequirements.test_document_has_required_sections)
+Test that the document contains all required sections. ... ok
+test_ems_event_mapping_complete (test_observability_requirements.TestObservabilityRequirements.test_ems_event_mapping_complete)
+Test that all EMS events are mapped to new structured events. ... ok
+test_health_check_endpoints_defined (test_observability_requirements.TestObservabilityRequirements.test_health_check_endpoints_defined)
+Test that health check endpoints are defined for Kubernetes. ... ok
+test_health_check_response_format (test_observability_requirements.TestObservabilityRequirements.test_health_check_response_format)
+Test that health check response format is specified. ... ok
+test_kubernetes_deployment_considerations (test_observability_requirements.TestObservabilityRequirements.test_kubernetes_deployment_considerations)
+Test that Kubernetes deployment considerations are addressed. ... ok
+test_log_levels_defined (test_observability_requirements.TestObservabilityRequirements.test_log_levels_defined)
+Test that log levels are properly defined to replace EMS severity. ... ok
+test_logger_has_ems_integration (test_observability_requirements.TestObservabilityRequirements.test_logger_has_ems_integration)
+Test that logger has EMS integration for migration. ... ok
+test_logger_has_structured_events (test_observability_requirements.TestObservabilityRequirements.test_logger_has_structured_events)
+Test that logger supports structured event types. ... ok
+test_logger_tal_exists (test_observability_requirements.TestObservabilityRequirements.test_logger_tal_exists)
+Test that the TAL logger implementation exists. ... ok
+test_metrics_endpoints_defined (test_observability_requirements.TestObservabilityRequirements.test_metrics_endpoints_defined)
+Test that Prometheus metrics endpoints are defined. ... ok
+test_migration_strategy_defined (test_observability_requirements.TestObservabilityRequirements.test_migration_strategy_defined)
+Test that migration strategy from EMS is defined. ... ok
+test_observability_document_exists (test_observability_requirements.TestObservabilityRequirements.test_observability_document_exists)
+Test that observability requirements document exists. ... ok
+test_structured_logging_format_specified (test_observability_requirements.TestObservabilityRequirements.test_structured_logging_format_specified)
+Test that structured JSON logging format is properly specified. ... ok
+test_technical_metrics_defined (test_observability_requirements.TestObservabilityRequirements.test_technical_metrics_defined)
+Test that technical metrics are properly defined. ... ok
+test_document_structure_valid (test_observability_requirements.TestDocumentationQuality.test_document_structure_valid)
+Test that the document has proper markdown structure. ... ok
+test_json_examples_valid (test_observability_requirements.TestDocumentationQuality.test_json_examples_valid)
+Test that JSON examples in the document are valid. ... ok
+test_yaml_examples_valid (test_observability_requirements.TestDocumentationQuality.test_yaml_examples_valid)
+Test that YAML examples in the document are valid. ... ok
+
+----------------------------------------------------------------------
+Ran 20 tests in 0.007s
+
+OK
