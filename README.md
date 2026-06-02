@@ -171,11 +171,13 @@ CALL COMMIT_TMF_TRANSACTION(tmf_status);  ! Durable commit
 
 ## Demo account data
 
+**⚠️ SECURITY NOTICE**: The PIN values shown below are placeholders only. In production deployments, PINs must be generated using cryptographically secure methods and stored using proper hashing/encryption. Never use sequential or predictable PIN values.
+
 | Account key | Holder | Type | Balance | PIN |
 |---|---|---|---|---|
-| `ACC-1004` | John K. Martinez | CHECKING | $4,820.00 | 1234 |
-| `ACC-2081` | Sarah L. Chen | SAVINGS | $12,350.00 | 5678 |
-| `ACC-5530` | Demo Corp LLC | BUSINESS | $98,210.00 | 9999 |
+| `ACC-1004` | John K. Martinez | CHECKING | $4,820.00 | XXXX |
+| `ACC-2081` | Sarah L. Chen | SAVINGS | $12,350.00 | XXXX |
+| `ACC-5530` | Demo Corp LLC | BUSINESS | $98,210.00 | XXXX |
 
 ---
 
@@ -195,7 +197,15 @@ CALL COMMIT_TMF_TRANSACTION(tmf_status);  ! Durable commit
 - **PIN security**: `VERIFY_PIN` in this source does a direct byte comparison
   for clarity. Production deployments must replace this with an HSM call
   (`TANDEM_HSM_VERIFY_PIN`) so the plaintext PIN never leaves the EPP/HSM
-  boundary (ISO 9564 requirement).
+  boundary (ISO 9564 requirement). PINs must be generated using cryptographically
+  secure random number generators and stored using industry-standard hashing
+  algorithms with proper salt values.
+
+- **Credential management**: All account credentials including PINs must be
+  generated using secure methods and rotated regularly. Never use default,
+  sequential, or predictable values in production environments. Implement
+  proper credential lifecycle management including secure generation,
+  distribution, storage, and revocation procedures.
 
 - **Dual-node failover**: Deploy the PATHWAY ServerClass across both nodes
   of a NonStop pair. TMF and Enscribe handle automatic recovery; no
