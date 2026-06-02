@@ -1,0 +1,39 @@
+test_cloud_encryption_requirements_by_classification (__main__.TestSecurityRemediationPlan.test_cloud_encryption_requirements_by_classification)
+Test that encryption requirements are specified for each data classification ... ok
+test_cloud_migration_encryption_strategy (__main__.TestSecurityRemediationPlan.test_cloud_migration_encryption_strategy)
+Test that cloud migration encryption strategy is documented ... ok
+test_compliance_requirements_documented (__main__.TestSecurityRemediationPlan.test_compliance_requirements_documented)
+Test that compliance requirements are properly documented ... ok
+test_data_encryption_requirements_specified (__main__.TestSecurityRemediationPlan.test_data_encryption_requirements_specified)
+Test that data encryption requirements are comprehensively specified ... ok
+test_document_exists_and_complete (__main__.TestSecurityRemediationPlan.test_document_exists_and_complete)
+Test that the security remediation plan document exists and is comprehensive ... ok
+test_document_structure_and_formatting (__main__.TestSecurityRemediationPlan.test_document_structure_and_formatting)
+Test that document has proper structure and formatting ... ok
+test_encryption_algorithms_specified (__main__.TestSecurityRemediationPlan.test_encryption_algorithms_specified)
+Test that specific encryption algorithms are specified ... ok
+test_hsm_architecture_components (__main__.TestSecurityRemediationPlan.test_hsm_architecture_components)
+Test that HSM architecture includes all necessary components ... ok
+test_hsm_integration_strategy_documented (__main__.TestSecurityRemediationPlan.test_hsm_integration_strategy_documented)
+Test that HSM integration strategy is properly documented ... ok
+test_implementation_timeline_present (__main__.TestSecurityRemediationPlan.test_implementation_timeline_present)
+Test that implementation timeline is present and detailed ... ok
+test_pin_verification_replacement_detailed (__main__.TestSecurityRemediationPlan.test_pin_verification_replacement_detailed)
+Test that PIN verification replacement is detailed with code examples ... ok
+test_prioritized_vulnerability_list_exists (__main__.TestSecurityRemediationPlan.test_prioritized_vulnerability_list_exists)
+Test that a prioritized vulnerability list is present ... ok
+test_risk_assessment_comprehensive (__main__.TestSecurityRemediationPlan.test_risk_assessment_comprehensive)
+Test that risk assessment is comprehensive ... ok
+test_success_metrics_defined (__main__.TestSecurityRemediationPlan.test_success_metrics_defined)
+Test that success metrics are defined ... ok
+test_technical_implementation_details (__main__.TestSecurityRemediationPlan.test_technical_implementation_details)
+Test that technical implementation details are provided ... ok
+test_vulnerability_list_has_critical_items (__main__.TestSecurityRemediationPlan.test_vulnerability_list_has_critical_items)
+Test that critical vulnerabilities are identified and prioritized ... ok
+test_vulnerability_risk_assessment (__main__.TestSecurityRemediationPlan.test_vulnerability_risk_assessment)
+Test that vulnerabilities include proper risk assessment ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.005s
+
+OK
