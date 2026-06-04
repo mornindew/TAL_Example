@@ -1,0 +1,247 @@
+{
+  "authentication": {
+    "openapi": "3.0.3",
+    "info": {
+      "title": "ATM Authentication Service",
+      "version": "1.0.0"
+    },
+    "paths": {
+      "/auth/card-insert": {
+        "post": {
+          "summary": "Process card insertion",
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardInsertRequest"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Card accepted"
+            },
+            "404": {
+              "description": "Account not found"
+            },
+            "423": {
+              "description": "Account locked"
+            }
+          }
+        }
+      },
+      "/auth/pin-verify": {
+        "post": {
+          "summary": "Verify PIN",
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PinVerifyRequest"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "PIN verified successfully"
+            },
+            "401": {
+              "description": "Invalid PIN"
+            },
+            "423": {
+              "description": "Account locked after max attempts"
+            }
+          }
+        }
+      }
+    },
+    "components": {
+      "schemas": {
+        "CardInsertRequest": {
+          "type": "object",
+          "required": ["accountId", "terminalId"],
+          "properties": {
+            "accountId": {
+              "type": "string",
+              "pattern": "^[A-Z0-9-]{8}$"
+            },
+            "terminalId": {
+              "type": "integer"
+            }
+          }
+        },
+        "PinVerifyRequest": {
+          "type": "object",
+          "required": ["sessionId", "encryptedPin"],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "encryptedPin": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "account": {
+    "openapi": "3.0.3",
+    "info": {
+      "title": "ATM Account Service",
+      "version": "1.0.0"
+    },
+    "paths": {
+      "/accounts/{accountId}": {
+        "get": {
+          "summary": "Get account information",
+          "security": [{"BearerAuth": []}],
+          "responses": {
+            "200": {
+              "description": "Account information"
+            }
+          }
+        }
+      },
+      "/accounts/{accountId}/balance": {
+        "get": {
+          "summary": "Get account balance",
+          "security": [{"BearerAuth": []}],
+          "responses": {
+            "200": {
+              "description": "Account balance"
+            }
+          }
+        }
+      }
+    },
+    "components": {
+      "securitySchemes": {
+        "BearerAuth": {
+          "type": "http",
+          "scheme": "bearer"
+        }
+      }
+    }
+  },
+  "transaction": {
+    "openapi": "3.0.3",
+    "info": {
+      "title": "ATM Transaction Service",
+      "version": "1.0.0"
+    },
+    "paths": {
+      "/transactions/withdraw": {
+        "post": {
+          "summary": "Process withdrawal",
+          "security": [{"BearerAuth": []}],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithdrawRequest"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Withdrawal successful"
+            }
+          }
+        }
+      },
+      "/transactions/deposit": {
+        "post": {
+          "summary": "Process deposit",
+          "security": [{"BearerAuth": []}],
+          "responses": {
+            "200": {
+              "description": "Deposit successful"
+            }
+          }
+        }
+      },
+      "/transactions/transfer": {
+        "post": {
+          "summary": "Process fund transfer",
+          "security": [{"BearerAuth": []}],
+          "responses": {
+            "200": {
+              "description": "Transfer successful"
+            }
+          }
+        }
+      }
+    },
+    "components": {
+      "schemas": {
+        "WithdrawRequest": {
+          "type": "object",
+          "required": ["accountId", "amount"],
+          "properties": {
+            "accountId": {
+              "type": "string"
+            },
+            "amount": {
+              "type": "number",
+              "format": "decimal",
+              "minimum": 0.01,
+              "maximum": 1000.00
+            }
+          }
+        }
+      },
+      "securitySchemes": {
+        "BearerAuth": {
+          "type": "http",
+          "scheme": "bearer"
+        }
+      }
+    }
+  },
+  "audit": {
+    "openapi": "3.0.3",
+    "info": {
+      "title": "ATM Audit Service",
+      "version": "1.0.0"
+    },
+    "paths": {
+      "/audit/events": {
+        "post": {
+          "summary": "Log audit event",
+          "responses": {
+            "202": {
+              "description": "Event accepted for processing"
+            }
+          }
+        }
+      },
+      "/audit/transactions/{accountId}": {
+        "get": {
+          "summary": "Get transaction history",
+          "security": [{"BearerAuth": []}],
+          "responses": {
+            "200": {
+              "description": "Transaction history"
+            }
+          }
+        }
+      }
+    },
+    "components": {
+      "securitySchemes": {
+        "BearerAuth": {
+          "type": "http",
+          "scheme": "bearer"
+        }
+      }
+    }
+  }
+}

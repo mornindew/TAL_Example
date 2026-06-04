@@ -1,0 +1,97 @@
+# Authentication Service Configuration
+# Spring Boot application configuration for the ATM Authentication microservice
+
+spring:
+  application:
+    name: atm-authentication-service
+  
+  # Database Configuration
+  datasource:
+    url: jdbc:postgresql://localhost:5432/atm_auth
+    username: ${DB_USERNAME:atm_auth_user}
+    password: ${DB_PASSWORD:secure_password}
+    driver-class-name: org.postgresql.Driver
+    
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+  
+  # Kafka Configuration
+  kafka:
+    bootstrap-servers: ${KAFKA_BROKERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      retries: 3
+      properties:
+        enable.idempotence: true
+    
+    consumer:
+      group-id: atm-authentication-service
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      auto-offset-reset: earliest
+
+# Server Configuration
+server:
+  port: 8081
+  servlet:
+    context-path: /auth
+
+# Management and Monitoring
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+
+# HSM Configuration
+hsm:
+  endpoint: ${HSM_ENDPOINT:https://hsm.internal.bank.com}
+  timeout: 5000
+  retry-attempts: 3
+
+# Account Service Configuration
+account-service:
+  url: ${ACCOUNT_SERVICE_URL:http://account-service:8082}
+  timeout: 3000
+
+# Security Configuration
+security:
+  jwt:
+    secret: ${JWT_SECRET:your-secret-key}
+    expiration: 600000 # 10 minutes
+
+# Session Configuration
+session:
+  timeout-minutes: 5
+  max-pin-attempts: 3
+
+# Logging Configuration
+logging:
+  level:
+    com.atm.auth: INFO
+    org.springframework.kafka: WARN
+    org.hibernate.SQL: DEBUG
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level [%X{correlationId}] %logger{36} - %msg%n"
+
+# OpenAPI Documentation
+springdoc:
+  api-docs:
+    path: /api-docs
+  swagger-ui:
+    path: /swagger-ui.html

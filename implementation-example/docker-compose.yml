@@ -1,0 +1,213 @@
+# Docker Compose for ATM Microservices Development Environment
+# 
+# This demonstrates the deployment architecture for the microservices
+# with all required infrastructure components.
+
+version: '3.8'
+
+services:
+  # Infrastructure Services
+  
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.4.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: true
+
+  # Databases
+  
+  auth-db:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: atm_auth
+      POSTGRES_USER: atm_auth_user
+      POSTGRES_PASSWORD: secure_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - auth_db_data:/var/lib/postgresql/data
+      - ./init-scripts/auth-db-init.sql:/docker-entrypoint-initdb.d/init.sql
+
+  account-db:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: atm_accounts
+      POSTGRES_USER: atm_account_user
+      POSTGRES_PASSWORD: secure_password
+    ports:
+      - "5433:5432"
+    volumes:
+      - account_db_data:/var/lib/postgresql/data
+
+  transaction-db:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: atm_transactions
+      POSTGRES_USER: atm_txn_user
+      POSTGRES_PASSWORD: secure_password
+    ports:
+      - "5434:5432"
+    volumes:
+      - transaction_db_data:/var/lib/postgresql/data
+
+  audit-db:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: atm_audit
+      POSTGRES_USER: atm_audit_user
+      POSTGRES_PASSWORD: secure_password
+    ports:
+      - "5435:5432"
+    volumes:
+      - audit_db_data:/var/lib/postgresql/data
+
+  # Redis for session caching
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+
+  # Monitoring Stack
+  
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources
+
+  # API Gateway
+  api-gateway:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/nginx.conf
+    depends_on:
+      - auth-service
+      - account-service
+      - transaction-service
+      - audit-service
+
+  # Microservices
+  
+  auth-service:
+    build:
+      context: ./authentication-service
+      dockerfile: Dockerfile
+    ports:
+      - "8081:8081"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      DB_USERNAME: atm_auth_user
+      DB_PASSWORD: secure_password
+      KAFKA_BROKERS: kafka:9092
+      HSM_ENDPOINT: http://hsm-simulator:8090
+    depends_on:
+      - auth-db
+      - kafka
+      - redis
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8081/auth/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  account-service:
+    image: atm/account-service:latest
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      DB_USERNAME: atm_account_user
+      DB_PASSWORD: secure_password
+      KAFKA_BROKERS: kafka:9092
+    depends_on:
+      - account-db
+      - kafka
+
+  transaction-service:
+    image: atm/transaction-service:latest
+    ports:
+      - "8083:8083"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      DB_USERNAME: atm_txn_user
+      DB_PASSWORD: secure_password
+      KAFKA_BROKERS: kafka:9092
+      ACCOUNT_SERVICE_URL: http://account-service:8082
+      AUTH_SERVICE_URL: http://auth-service:8081
+    depends_on:
+      - transaction-db
+      - kafka
+      - account-service
+      - auth-service
+
+  audit-service:
+    image: atm/audit-service:latest
+    ports:
+      - "8084:8084"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      DB_USERNAME: atm_audit_user
+      DB_PASSWORD: secure_password
+      KAFKA_BROKERS: kafka:9092
+    depends_on:
+      - audit-db
+      - kafka
+
+  # HSM Simulator (for development)
+  hsm-simulator:
+    image: atm/hsm-simulator:latest
+    ports:
+      - "8090:8090"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+
+volumes:
+  auth_db_data:
+  account_db_data:
+  transaction_db_data:
+  audit_db_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  default:
+    name: atm-network

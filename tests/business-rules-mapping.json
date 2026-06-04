@@ -1,0 +1,83 @@
+{
+  "limits": {
+    "withdrawal": {
+      "max": 1000.00,
+      "currency": "USD"
+    },
+    "deposit": {
+      "max": 50000.00,
+      "currency": "USD"
+    },
+    "transfer": {
+      "max": 25000.00,
+      "currency": "USD"
+    },
+    "pinAttempts": {
+      "max": 3
+    }
+  },
+  "transactionGuarantees": {
+    "atomicity": true,
+    "consistency": true,
+    "isolation": true,
+    "durability": true,
+    "implementation": "Database transactions with saga pattern for distributed operations"
+  },
+  "procedureMapping": {
+    "VERIFY_PIN": {
+      "service": "Authentication Service",
+      "operation": "POST /auth/pin-verify",
+      "description": "PIN verification with HSM integration"
+    },
+    "DEBIT_ACCOUNT": {
+      "service": "Transaction Service", 
+      "operation": "POST /transactions/withdraw",
+      "description": "Account debit with balance validation"
+    },
+    "CREDIT_ACCOUNT": {
+      "service": "Transaction Service",
+      "operation": "POST /transactions/deposit", 
+      "description": "Account credit with limit validation"
+    },
+    "TRANSFER_FUNDS": {
+      "service": "Transaction Service",
+      "operation": "POST /transactions/transfer",
+      "description": "Atomic inter-account transfer"
+    },
+    "GET_ACCOUNT_BALANCE": {
+      "service": "Account Service",
+      "operation": "GET /accounts/{accountId}/balance",
+      "description": "Read-only balance inquiry"
+    },
+    "PROCESS_CARD_INSERT": {
+      "service": "Authentication Service",
+      "operation": "POST /auth/card-insert",
+      "description": "Card validation and session initiation"
+    },
+    "PROCESS_PIN_ENTRY": {
+      "service": "Authentication Service", 
+      "operation": "POST /auth/pin-verify",
+      "description": "PIN entry processing with lockout logic"
+    },
+    "WRITE_AUDIT_RECORD": {
+      "service": "Audit Service",
+      "operation": "POST /audit/events",
+      "description": "Audit trail persistence"
+    },
+    "LOG_TXN_COMMIT": {
+      "service": "Audit Service",
+      "operation": "Event: TransactionCompleted",
+      "description": "Transaction completion logging"
+    }
+  },
+  "stateTransitions": {
+    "sessionStates": [
+      "IDLE", "CARD_READ", "PIN_ENTRY", "AUTHED", 
+      "TXN_SELECT", "TXN_AMOUNT", "TXN_CONFIRM", 
+      "RECEIPT", "SESSION_END"
+    ],
+    "accountStates": [
+      "ACTIVE", "FROZEN", "LOCKED", "CLOSED"
+    ]
+  }
+}

@@ -1,0 +1,87 @@
+{
+  "services": [
+    {
+      "name": "authentication",
+      "responsibilities": [
+        "Card validation",
+        "PIN verification", 
+        "Session management",
+        "Account lockout management"
+      ],
+      "talModules": ["CARDPIN.TAL", "SESSION.TAL"],
+      "dataOwnership": [
+        "User sessions",
+        "Authentication tokens", 
+        "PIN verification",
+        "Session state"
+      ],
+      "operations": [
+        "Card insert validation",
+        "PIN verification with HSM integration",
+        "Session lifecycle management",
+        "Account lockout management"
+      ]
+    },
+    {
+      "name": "account",
+      "responsibilities": [
+        "Account data management",
+        "Balance inquiries",
+        "Customer information management",
+        "Account status management"
+      ],
+      "talModules": ["DBACCESS.TAL"],
+      "dataOwnership": [
+        "Account records",
+        "Customer information",
+        "Account status"
+      ],
+      "operations": [
+        "Account lookup and validation",
+        "Balance inquiries", 
+        "Account status management",
+        "Customer information retrieval"
+      ]
+    },
+    {
+      "name": "transaction",
+      "responsibilities": [
+        "Financial transaction processing",
+        "Business rules enforcement",
+        "Transaction validation"
+      ],
+      "talModules": ["TRANSACT.TAL"],
+      "dataOwnership": [
+        "Transaction processing",
+        "Business rules enforcement"
+      ],
+      "operations": [
+        "Withdrawal processing",
+        "Deposit processing",
+        "Fund transfers", 
+        "Transaction validation and limits"
+      ]
+    },
+    {
+      "name": "audit",
+      "responsibilities": [
+        "Transaction logging",
+        "Compliance",
+        "Monitoring",
+        "Security event logging"
+      ],
+      "talModules": ["LOGGER.TAL"],
+      "dataOwnership": [
+        "Audit trails",
+        "Transaction logs",
+        "Compliance records"
+      ],
+      "operations": [
+        "Transaction audit logging",
+        "Security event logging",
+        "Compliance reporting",
+        "Event streaming for monitoring"
+      ]
+    }
+  ]
+}

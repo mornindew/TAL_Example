@@ -1,0 +1,27 @@
+{
+  "recommended": {
+    "platform": "Java",
+    "framework": "Spring Boot 3.x",
+    "database": "PostgreSQL",
+    "messageBroker": "Apache Kafka",
+    "apiGateway": "Spring Cloud Gateway",
+    "serviceDiscovery": "Consul",
+    "configuration": "Spring Cloud Config",
+    "monitoring": "Micrometer with Prometheus/Grafana",
+    "security": "Spring Security with OAuth2/JWT"
+  },
+  "alternatives": {
+    "containerPlatform": ["Docker", "Kubernetes"],
+    "cloudProvider": ["AWS", "Azure", "GCP"],
+    "caching": "Redis",
+    "circuitBreaker": "Resilience4j",
+    "serviceDiscovery": ["Consul", "Eureka"],
+    "messageBroker": ["Apache Kafka", "RabbitMQ", "AWS SQS"]
+  },
+  "rationale": {
+    "springBoot": "Mature ecosystem, excellent cloud-native support, strong community",
+    "postgresql": "ACID compliance, excellent performance, JSON support",
+    "kafka": "High throughput, fault tolerance, event streaming capabilities",
+    "kubernetes": "Industry standard for container orchestration"
+  }
+}

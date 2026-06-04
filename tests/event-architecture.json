@@ -1,0 +1,81 @@
+{
+  "domainEvents": [
+    "CardInserted",
+    "PinVerified", 
+    "SessionStarted",
+    "TransactionRequested",
+    "TransactionCompleted",
+    "AccountLocked",
+    "SessionEnded",
+    "PinFailed",
+    "BalanceInquired",
+    "AccountStatusChanged"
+  ],
+  "topics": {
+    "atm.authentication.events": {
+      "events": [
+        "CardInserted",
+        "PinVerified", 
+        "SessionStarted",
+        "AccountLocked",
+        "SessionEnded",
+        "PinFailed"
+      ],
+      "partitions": 3,
+      "replicationFactor": 3,
+      "retentionMs": 604800000
+    },
+    "atm.transaction.events": {
+      "events": [
+        "TransactionRequested",
+        "TransactionCompleted",
+        "BalanceInquired"
+      ],
+      "partitions": 6,
+      "replicationFactor": 3,
+      "retentionMs": 2592000000
+    },
+    "atm.audit.events": {
+      "events": ["All events for audit trail"],
+      "partitions": 12,
+      "replicationFactor": 3,
+      "retentionMs": 31536000000
+    }
+  },
+  "eventSchemas": {
+    "CardInserted": {
+      "accountId": "string",
+      "terminalId": "integer",
+      "cardType": "enum",
+      "timestamp": "datetime"
+    },
+    "TransactionCompleted": {
+      "transactionId": "uuid",
+      "accountId": "string", 
+      "transactionType": "enum",
+      "amount": "decimal",
+      "newBalance": "decimal",
+      "terminalId": "integer",
+      "timestamp": "datetime"
+    },
+    "AccountLocked": {
+      "accountId": "string",
+      "reason": "string",
+      "terminalId": "integer",
+      "timestamp": "datetime"
+    }
+  },
+  "eventSourcing": {
+    "enabled": false,
+    "rationale": "CQRS not required for initial implementation, can be added later"
+  },
+  "sagaPattern": {
+    "enabled": true,
+    "implementation": "Choreography-based",
+    "compensatingActions": [
+      "ReverseTransaction",
+      "UnlockAccount", 
+      "RefundAmount"
+    ]
+  }
+}
