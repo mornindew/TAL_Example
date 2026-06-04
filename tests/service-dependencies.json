@@ -1,0 +1,24 @@
+{
+  "dataOwnership": {
+    "Account Records": "Account Service",
+    "Session State": "Authentication Service", 
+    "Transaction History": "Transaction Service",
+    "Audit Logs": "Audit Service",
+    "PIN Verification": "Authentication Service",
+    "Balance Information": "Account Service"
+  },
+  "serviceDependencies": {
+    "Authentication Service": ["Account Service"],
+    "Account Service": [],
+    "Transaction Service": ["Account Service", "Authentication Service"],
+    "Audit Service": []
+  },
+  "accessPatterns": {
+    "Account Records": "Direct ownership",
+    "Session State": "Direct ownership", 
+    "Transaction History": "Direct ownership",
+    "Audit Logs": "Direct ownership",
+    "PIN Verification": "HSM integration",
+    "Balance Information": "Cached in Transaction Service"
+  }
+}
