@@ -1,0 +1,579 @@
+{
+  "atm-gateway-service": {
+    "description": "Main request routing and orchestration service (from ATMSVR)",
+    "endpoints": [
+      {
+        "path": "/api/v1/card-insert",
+        "method": "POST",
+        "request_schema": {
+          "terminal_id": "integer",
+          "account_id": "string(8)",
+          "card_type": "integer",
+          "msg_seq": "integer"
+        },
+        "response_schema": {
+          "status": "integer",
+          "account_holder": "string(30)",
+          "account_type": "string(10)",
+          "msg_seq": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/pin-entry",
+        "method": "POST",
+        "request_schema": {
+          "terminal_id": "integer",
+          "pin_block": "string(8)",
+          "msg_seq": "integer"
+        },
+        "response_schema": {
+          "status": "integer",
+          "pin_attempts_left": "integer",
+          "msg_seq": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/withdraw",
+        "method": "POST",
+        "request_schema": {
+          "terminal_id": "integer",
+          "amount": "decimal(2)",
+          "msg_seq": "integer"
+        },
+        "response_schema": {
+          "status": "integer",
+          "balance": "decimal(2)",
+          "available": "decimal(2)",
+          "receipt_ready": "boolean",
+          "msg_seq": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/deposit",
+        "method": "POST",
+        "request_schema": {
+          "terminal_id": "integer",
+          "amount": "decimal(2)",
+          "msg_seq": "integer"
+        },
+        "response_schema": {
+          "status": "integer",
+          "balance": "decimal(2)",
+          "available": "decimal(2)",
+          "receipt_ready": "boolean",
+          "msg_seq": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/transfer",
+        "method": "POST",
+        "request_schema": {
+          "terminal_id": "integer",
+          "dest_account_id": "string(8)",
+          "amount": "decimal(2)",
+          "msg_seq": "integer"
+        },
+        "response_schema": {
+          "status": "integer",
+          "balance": "decimal(2)",
+          "receipt_ready": "boolean",
+          "msg_seq": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/balance-inquiry",
+        "method": "POST",
+        "request_schema": {
+          "terminal_id": "integer",
+          "msg_seq": "integer"
+        },
+        "response_schema": {
+          "status": "integer",
+          "balance": "decimal(2)",
+          "available": "decimal(2)",
+          "receipt_ready": "boolean",
+          "msg_seq": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/session-end",
+        "method": "POST",
+        "request_schema": {
+          "terminal_id": "integer",
+          "msg_seq": "integer"
+        },
+        "response_schema": {
+          "status": "integer",
+          "card_eject": "boolean",
+          "msg_seq": "integer"
+        }
+      }
+    ],
+    "data_models": {
+      "AtmRequest": {
+        "msg_type": "integer",
+        "terminal_id": "integer", 
+        "msg_seq": "integer",
+        "account_id": "string(8)",
+        "amount": "decimal(2)"
+      },
+      "AtmReply": {
+        "status": "integer",
+        "msg_type": "integer",
+        "msg_seq": "integer",
+        "balance": "decimal(2)",
+        "available": "decimal(2)",
+        "account_holder": "string(30)",
+        "receipt_ready": "boolean",
+        "card_eject": "boolean"
+      }
+    },
+    "error_codes": {
+      "0": "STATUS_SUCCESS",
+      "1": "STATUS_ERR_INVALID_AMT",
+      "2": "STATUS_ERR_INSUFF_FUNDS", 
+      "3": "STATUS_ERR_LIMIT_EXCEED",
+      "6": "STATUS_ERR_TXN_ABORT",
+      "7": "STATUS_ERR_PIN_FAIL",
+      "8": "STATUS_ERR_ACCT_LOCKED"
+    }
+  },
+  "transaction-service": {
+    "description": "Core banking transaction processing service (from TRANSACT)",
+    "endpoints": [
+      {
+        "path": "/api/v1/verify-pin",
+        "method": "POST",
+        "request_schema": {
+          "account_id": "string(8)",
+          "pin_block": "string(8)"
+        },
+        "response_schema": {
+          "status": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/debit-account",
+        "method": "POST",
+        "request_schema": {
+          "account_id": "string(8)",
+          "amount": "decimal(2)"
+        },
+        "response_schema": {
+          "status": "integer",
+          "new_balance": "decimal(2)"
+        }
+      },
+      {
+        "path": "/api/v1/credit-account",
+        "method": "POST",
+        "request_schema": {
+          "account_id": "string(8)",
+          "amount": "decimal(2)"
+        },
+        "response_schema": {
+          "status": "integer",
+          "new_balance": "decimal(2)"
+        }
+      },
+      {
+        "path": "/api/v1/transfer-funds",
+        "method": "POST",
+        "request_schema": {
+          "src_account_id": "string(8)",
+          "dst_account_id": "string(8)",
+          "amount": "decimal(2)"
+        },
+        "response_schema": {
+          "status": "integer",
+          "new_balance": "decimal(2)"
+        }
+      },
+      {
+        "path": "/api/v1/get-balance",
+        "method": "GET",
+        "request_schema": {
+          "account_id": "string(8)"
+        },
+        "response_schema": {
+          "status": "integer",
+          "balance": "decimal(2)",
+          "available": "decimal(2)"
+        }
+      }
+    ],
+    "data_models": {
+      "TransactionRequest": {
+        "account_id": "string(8)",
+        "amount": "decimal(2)",
+        "transaction_type": "string"
+      },
+      "TransactionResponse": {
+        "status": "integer",
+        "new_balance": "decimal(2)",
+        "transaction_id": "string"
+      }
+    },
+    "error_codes": {
+      "0": "STATUS_SUCCESS",
+      "1": "STATUS_ERR_INVALID_AMT",
+      "2": "STATUS_ERR_INSUFF_FUNDS",
+      "3": "STATUS_ERR_LIMIT_EXCEED",
+      "5": "STATUS_ERR_NOT_FOUND",
+      "10": "STATUS_ERR_TMF"
+    }
+  },
+  "account-service": {
+    "description": "Account data management and persistence service (from DBACCESS)",
+    "endpoints": [
+      {
+        "path": "/api/v1/accounts/{account_id}",
+        "method": "GET",
+        "request_schema": {
+          "account_id": "string(8)"
+        },
+        "response_schema": {
+          "status": "integer",
+          "account": {
+            "account_id": "string(8)",
+            "holder_name": "string(30)",
+            "account_type": "string(10)",
+            "balance": "decimal(2)",
+            "available_bal": "decimal(2)",
+            "account_status": "integer"
+          }
+        }
+      },
+      {
+        "path": "/api/v1/accounts/{account_id}",
+        "method": "PUT",
+        "request_schema": {
+          "account_id": "string(8)",
+          "account": {
+            "balance": "decimal(2)",
+            "available_bal": "decimal(2)",
+            "account_status": "integer"
+          }
+        },
+        "response_schema": {
+          "status": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/audit-records",
+        "method": "POST",
+        "request_schema": {
+          "txn_type": "integer",
+          "src_account_id": "string(8)",
+          "dst_account_id": "string(8)",
+          "txn_amount": "decimal(2)",
+          "balance_after": "decimal(2)",
+          "txn_status": "integer",
+          "terminal_id": "integer"
+        },
+        "response_schema": {
+          "status": "integer",
+          "audit_id": "string"
+        }
+      }
+    ],
+    "data_models": {
+      "AccountRecord": {
+        "account_id": "string(8)",
+        "holder_name": "string(30)",
+        "account_type": "string(10)",
+        "balance": "decimal(2)",
+        "available_bal": "decimal(2)",
+        "pin_block": "string(8)",
+        "pin_attempts": "integer",
+        "account_status": "integer",
+        "account_flags": "integer"
+      },
+      "AuditRecord": {
+        "julian_ts": "integer",
+        "seq_num": "integer",
+        "txn_type": "integer",
+        "src_account_id": "string(8)",
+        "dst_account_id": "string(8)",
+        "txn_amount": "decimal(2)",
+        "balance_after": "decimal(2)",
+        "txn_status": "integer",
+        "terminal_id": "integer",
+        "node_number": "integer"
+      }
+    },
+    "error_codes": {
+      "0": "STATUS_SUCCESS",
+      "5": "STATUS_ERR_NOT_FOUND",
+      "9": "STATUS_ERR_FILE_IO"
+    }
+  },
+  "session-service": {
+    "description": "Session state management and transaction lifecycle service (from SESSION)",
+    "endpoints": [
+      {
+        "path": "/api/v1/sessions",
+        "method": "POST",
+        "request_schema": {
+          "terminal_id": "integer"
+        },
+        "response_schema": {
+          "status": "integer",
+          "session_id": "string"
+        }
+      },
+      {
+        "path": "/api/v1/sessions/{session_id}/account",
+        "method": "PUT",
+        "request_schema": {
+          "account_id": "string(8)"
+        },
+        "response_schema": {
+          "status": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/sessions/{session_id}/state",
+        "method": "PUT",
+        "request_schema": {
+          "new_state": "integer"
+        },
+        "response_schema": {
+          "status": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/sessions/{session_id}/pin-attempts",
+        "method": "POST",
+        "request_schema": {},
+        "response_schema": {
+          "status": "integer",
+          "new_count": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/sessions/{session_id}/transactions",
+        "method": "POST",
+        "request_schema": {},
+        "response_schema": {
+          "status": "integer",
+          "transaction_id": "string"
+        }
+      },
+      {
+        "path": "/api/v1/sessions/{session_id}/transactions/{transaction_id}/commit",
+        "method": "POST",
+        "request_schema": {},
+        "response_schema": {
+          "status": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/sessions/{session_id}/transactions/{transaction_id}/abort",
+        "method": "POST",
+        "request_schema": {},
+        "response_schema": {
+          "status": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/sessions/{session_id}",
+        "method": "DELETE",
+        "request_schema": {},
+        "response_schema": {
+          "status": "integer"
+        }
+      }
+    ],
+    "data_models": {
+      "SessionRecord": {
+        "session_id": "string",
+        "account_id": "string(8)",
+        "session_state": "integer",
+        "pin_attempts": "integer",
+        "transaction_id": "string",
+        "pending_amount": "decimal(2)",
+        "xfer_dest": "string(8)",
+        "session_start_ts": "integer",
+        "terminal_id": "integer"
+      }
+    },
+    "error_codes": {
+      "0": "STATUS_SUCCESS",
+      "10": "STATUS_ERR_TMF"
+    }
+  },
+  "card-pin-service": {
+    "description": "Card reader and PIN processing service (from CARDPIN)",
+    "endpoints": [
+      {
+        "path": "/api/v1/card-insert",
+        "method": "POST",
+        "request_schema": {
+          "account_id": "string(8)",
+          "card_holder": "string(30)",
+          "card_type": "integer",
+          "expiry_month": "integer",
+          "expiry_year": "integer"
+        },
+        "response_schema": {
+          "status": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/pin-entry",
+        "method": "POST",
+        "request_schema": {
+          "pin_block": "string(8)",
+          "pin_len": "integer",
+          "epp_status": "integer"
+        },
+        "response_schema": {
+          "status": "integer",
+          "pin_attempts_left": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/accounts/{account_id}/lock",
+        "method": "POST",
+        "request_schema": {},
+        "response_schema": {
+          "status": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/card-eject",
+        "method": "POST",
+        "request_schema": {
+          "terminal_id": "integer"
+        },
+        "response_schema": {
+          "status": "integer"
+        }
+      }
+    ],
+    "data_models": {
+      "CardDataMsg": {
+        "account_id": "string(8)",
+        "card_holder": "string(30)",
+        "card_type": "integer",
+        "expiry_month": "integer",
+        "expiry_year": "integer",
+        "service_code": "integer"
+      },
+      "PinEntryMsg": {
+        "pin_block": "string(8)",
+        "pin_len": "integer",
+        "epp_status": "integer"
+      }
+    },
+    "error_codes": {
+      "0": "STATUS_SUCCESS",
+      "5": "STATUS_ERR_NOT_FOUND",
+      "6": "STATUS_ERR_TXN_ABORT",
+      "7": "STATUS_ERR_PIN_FAIL",
+      "8": "STATUS_ERR_ACCT_LOCKED"
+    }
+  },
+  "audit-service": {
+    "description": "Logging and audit trail management service (from LOGGER)",
+    "endpoints": [
+      {
+        "path": "/api/v1/events",
+        "method": "POST",
+        "request_schema": {
+          "event_num": "integer",
+          "severity": "integer",
+          "msg_text": "string(80)",
+          "terminal_id": "integer"
+        },
+        "response_schema": {
+          "status": "integer",
+          "event_id": "string"
+        }
+      },
+      {
+        "path": "/api/v1/transactions/{transaction_id}/commit",
+        "method": "POST",
+        "request_schema": {
+          "txn_type": "integer",
+          "account_id": "string(8)",
+          "amount": "decimal(2)",
+          "balance_after": "decimal(2)"
+        },
+        "response_schema": {
+          "status": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/transactions/{transaction_id}/abort",
+        "method": "POST",
+        "request_schema": {
+          "reason_code": "integer",
+          "account_id": "string(8)"
+        },
+        "response_schema": {
+          "status": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/security-events/pin-failure",
+        "method": "POST",
+        "request_schema": {
+          "account_id": "string(8)",
+          "attempt_num": "integer",
+          "terminal_id": "integer"
+        },
+        "response_schema": {
+          "status": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/security-events/account-locked",
+        "method": "POST",
+        "request_schema": {
+          "account_id": "string(8)",
+          "terminal_id": "integer"
+        },
+        "response_schema": {
+          "status": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/sessions/{session_id}/start",
+        "method": "POST",
+        "request_schema": {
+          "account_id": "string(8)",
+          "terminal_id": "integer"
+        },
+        "response_schema": {
+          "status": "integer"
+        }
+      },
+      {
+        "path": "/api/v1/sessions/{session_id}/end",
+        "method": "POST",
+        "request_schema": {
+          "account_id": "string(8)",
+          "terminal_id": "integer"
+        },
+        "response_schema": {
+          "status": "integer"
+        }
+      }
+    ],
+    "data_models": {
+      "LogEntry": {
+        "event_num": "integer",
+        "severity": "integer",
+        "julian_ts": "integer",
+        "msg_text": "string(80)",
+        "terminal_id": "integer"
+      }
+    },
+    "error_codes": {
+      "0": "STATUS_SUCCESS",
+      "9": "STATUS_ERR_FILE_IO"
+    }
+  }
+}
