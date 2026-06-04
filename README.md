@@ -173,9 +173,9 @@ CALL COMMIT_TMF_TRANSACTION(tmf_status);  ! Durable commit
 
 | Account key | Holder | Type | Balance | PIN |
 |---|---|---|---|---|
-| `ACC-1004` | John K. Martinez | CHECKING | $4,820.00 | 1234 |
-| `ACC-2081` | Sarah L. Chen | SAVINGS | $12,350.00 | 5678 |
-| `ACC-5530` | Demo Corp LLC | BUSINESS | $98,210.00 | 9999 |
+| `[PLACEHOLDER]` | [PLACEHOLDER] | CHECKING | $[PLACEHOLDER] | XXXX |
+| `[PLACEHOLDER]` | [PLACEHOLDER] | SAVINGS | $[PLACEHOLDER] | XXXX |
+| `[PLACEHOLDER]` | [PLACEHOLDER] | BUSINESS | $[PLACEHOLDER] | XXXX |
 
 ---
 
