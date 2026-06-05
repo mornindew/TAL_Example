@@ -8,6 +8,14 @@
 !
 ! All PROCs return STATUS_* literals defined in ATMDEF.TAL.
 !
+! CLOUD SQL MIGRATION STRATEGY:
+! - Replace Enscribe file operations with SQL prepared statements
+! - TMF transactions become SQL transactions with proper isolation levels
+! - Keyed reads become SELECT with WHERE clauses on primary keys
+! - LOCKREAD becomes SELECT ... FOR UPDATE
+! - WRITEUPDATE becomes UPDATE with WHERE clause
+! - File I/O errors become SQL exceptions
+!
 ! Compile unit:  TAL /IN DBACCESS, OUT $SYSTEM.ATMSYS.DBACCESS/
 !   (Source ATMDEF first via ?SOURCE directive)
 !
@@ -26,6 +34,11 @@
 !---------------------------------------------------------------------------
 ! Module-level file numbers (set by PROC OPEN_ACCOUNT_DB)
 ! These are process-global — one open file per server process.
+!
+! CLOUD SQL MIGRATION:
+! - File numbers replaced with database connection handles
+! - Connection pooling for scalability
+! - Prepared statements for performance and security
 !---------------------------------------------------------------------------
 INT   acct_file_num;     ! Enscribe file number for ACCOUNTS file
 INT   audit_file_num;    ! Enscribe file number for AUDITLOG file
@@ -37,6 +50,12 @@ INT   db_is_open;        ! TRUE if files are currently open
 ! Opens the Enscribe ACCOUNTS and AUDITLOG files for this server process.
 ! Must be called once at process startup before any other DB PROCs.
 !
+! CLOUD SQL MIGRATION:
+! - Replace with database connection establishment
+! - Configure connection pool settings
+! - Prepare commonly used SQL statements
+! - Set session transaction isolation level
+!
 ! Parameters:
 !   .status  INT  [OUT] STATUS_SUCCESS or STATUS_ERR_FILE_IO
 !---------------------------------------------------------------------------
@@ -46,6 +65,14 @@ BEGIN
   INT error_detail;
 
   db_is_open := FALSE;
+
+  ! CLOUD SQL MIGRATION: Replace FILE_OPEN_ with database connection
+  ! Example SQL equivalent:
+  ! CONNECT TO 'atm_database' USER 'atm_user' PASSWORD 'secure_password';
+  ! SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+  ! PREPARE stmt_read_account FROM 'SELECT * FROM accounts WHERE account_id = ?';
+  ! PREPARE stmt_update_account FROM 'UPDATE accounts SET balance = ?, available_balance = ?, updated_at = NOW() WHERE account_id = ?';
+  ! PREPARE stmt_insert_audit FROM 'INSERT INTO audit_log (...) VALUES (...)';
 
   ! Open the ACCOUNTS key-sequenced file (exclusive access not required;
   ! use shared access so multiple ATM processes can read concurrently).
@@ -90,11 +117,23 @@ END;  ! PROC OPEN_ACCOUNT_DB
 ! PROC CLOSE_ACCOUNT_DB
 !
 ! Closes all open Enscribe files.  Called at process shutdown.
+!
+! CLOUD SQL MIGRATION:
+! - Replace with database connection cleanup
+! - Close prepared statements
+! - Return connections to pool
 !---------------------------------------------------------------------------
 PROC CLOSE_ACCOUNT_DB PUBLIC;
 BEGIN
   IF db_is_open THEN
   BEGIN
+    ! CLOUD SQL MIGRATION: Replace FILE_CLOSE_ with connection cleanup
+    ! Example SQL equivalent:
+    ! DEALLOCATE PREPARE stmt_read_account;
+    ! DEALLOCATE PREPARE stmt_update_account;
+    ! DEALLOCATE PREPARE stmt_insert_audit;
+    ! DISCONNECT;
+
     CALL FILE_CLOSE_(acct_file_num,  );
     CALL FILE_CLOSE_(audit_file_num, );
     db_is_open := FALSE;
@@ -110,6 +149,18 @@ END;  ! PROC CLOSE_ACCOUNT_DB
 !
 ! For update operations, use READ_ACCOUNT_FOR_UPDATE which locks the record.
 !
+! CLOUD SQL MIGRATION:
+! - Replace KEYPOSITION + READ with SELECT statement
+! - Map Enscribe error codes to SQL exception handling
+! - Convert FIXED(2) cents to DECIMAL dollars
+! - Trim space-padded strings
+!
+! SQL Equivalent:
+! SELECT account_id, holder_name, account_type, balance, available_balance,
+!        pin_hash, pin_attempts, account_status, account_flags
+! FROM accounts 
+! WHERE account_id = ?;
+!
 ! Parameters:
 !   acct_id   STRING [IN]  8-byte account key
 !   .rec      STRUCT [OUT] account_rec populated on SUCCESS
@@ -123,6 +174,18 @@ PROC READ_ACCOUNT_RECORD(acct_id, .rec, .status) PUBLIC;
 BEGIN
   INT  bytes_read;
   INT  io_error;
+
+  ! CLOUD SQL MIGRATION: Replace with SQL SELECT
+  ! EXECUTE stmt_read_account USING TRIM(acct_id);
+  ! IF SQLCODE = 0 THEN
+  !   -- Map result set to .rec structure
+  !   -- Convert DECIMAL to FIXED(2) by multiplying by 100
+  !   -- Pad strings to match original structure lengths
+  ! ELSEIF SQLCODE = 100 THEN  -- No data found
+  !   .status := STATUS_ERR_NOT_FOUND;
+  ! ELSE
+  !   .status := STATUS_ERR_FILE_IO;
+  ! END IF;
 
   ! Position Enscribe file pointer to exact key match
   CALL KEYPOSITION(acct_file_num,
@@ -164,6 +227,19 @@ END;  ! PROC READ_ACCOUNT_RECORD
 ! UPDATE_ACCOUNT_RECORD or RELEASE_ACCOUNT_LOCK within the same
 ! TMF transaction to release the lock.
 !
+! CLOUD SQL MIGRATION:
+! - Replace LOCKREAD with SELECT ... FOR UPDATE
+! - Ensure proper transaction isolation level (SERIALIZABLE)
+! - Handle deadlock detection and retry logic
+!
+! SQL Equivalent:
+! START TRANSACTION;
+! SELECT account_id, holder_name, account_type, balance, available_balance,
+!        pin_hash, pin_attempts, account_status, account_flags
+! FROM accounts 
+! WHERE account_id = ?
+! FOR UPDATE;
+!
 ! Parameters: same as READ_ACCOUNT_RECORD
 !---------------------------------------------------------------------------
 PROC READ_ACCOUNT_FOR_UPDATE(acct_id, .rec, .status) PUBLIC;
@@ -173,6 +249,11 @@ PROC READ_ACCOUNT_FOR_UPDATE(acct_id, .rec, .status) PUBLIC;
 BEGIN
   INT  bytes_read;
   INT  io_error;
+
+  ! CLOUD SQL MIGRATION: Replace with SELECT ... FOR UPDATE
+  ! BEGIN TRANSACTION;
+  ! EXECUTE stmt_read_account_for_update USING TRIM(acct_id);
+  ! -- Handle deadlock (SQLCODE = -1213) with retry logic
 
   CALL KEYPOSITION(acct_file_num,
                    acct_id,
@@ -212,6 +293,18 @@ END;  ! PROC READ_ACCOUNT_FOR_UPDATE
 ! Writes an updated account_rec back to the ACCOUNTS file in place.
 ! Must be called after READ_ACCOUNT_FOR_UPDATE within the same TMF txn.
 !
+! CLOUD SQL MIGRATION:
+! - Replace WRITEUPDATE with UPDATE statement
+! - Include updated_at timestamp for audit trail
+! - Maintain optimistic concurrency control if needed
+!
+! SQL Equivalent:
+! UPDATE accounts 
+! SET balance = ?, available_balance = ?, pin_hash = ?, 
+!     pin_attempts = ?, account_status = ?, account_flags = ?,
+!     updated_at = NOW()
+! WHERE account_id = ?;
+!
 ! Parameters:
 !   .rec     STRUCT [IN]  Modified account_rec to write back
 !   .status  INT    [OUT] STATUS_SUCCESS | STATUS_ERR_FILE_IO
@@ -221,6 +314,22 @@ PROC UPDATE_ACCOUNT_RECORD(.rec, .status) PUBLIC;
   INT      .status;
 BEGIN
   INT  io_error;
+
+  ! CLOUD SQL MIGRATION: Replace with UPDATE statement
+  ! EXECUTE stmt_update_account USING 
+  !   enscribe_fixed2_to_decimal(.rec.balance),
+  !   enscribe_fixed2_to_decimal(.rec.available_bal),
+  !   .rec.pin_block,  -- Convert to secure hash
+  !   .rec.pin_attempts,
+  !   .rec.acct_status,
+  !   .rec.acct_flags,
+  !   TRIM(.rec.acct_id);
+  ! 
+  ! IF SQLCODE = 0 THEN
+  !   .status := STATUS_SUCCESS;
+  ! ELSE
+  !   .status := STATUS_ERR_FILE_IO;
+  ! END IF;
 
   CALL WRITEUPDATE(acct_file_num,
                    .rec,
@@ -239,6 +348,19 @@ END;  ! PROC UPDATE_ACCOUNT_RECORD
 ! Called within a TMF transaction so the write is rolled back automatically
 ! if the parent transaction aborts.
 !
+! CLOUD SQL MIGRATION:
+! - Replace WRITE with INSERT statement
+! - Convert JULIANTIMESTAMP to SQL TIMESTAMP
+! - Use auto-increment audit_id as primary key
+! - Ensure foreign key constraints are satisfied
+!
+! SQL Equivalent:
+! INSERT INTO audit_log (
+!   transaction_timestamp, sequence_number, transaction_type,
+!   source_account_id, destination_account_id, transaction_amount,
+!   balance_after, transaction_status, terminal_id, node_number
+! ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+!
 ! Parameters:
 !   .arec    STRUCT [IN]  Populated audit_rec to append
 !   .status  INT    [OUT] STATUS_SUCCESS | STATUS_ERR_FILE_IO
@@ -248,6 +370,25 @@ PROC WRITE_AUDIT_RECORD(.arec, .status) PUBLIC;
   INT      .status;
 BEGIN
   INT  io_error;
+
+  ! CLOUD SQL MIGRATION: Replace with INSERT statement
+  ! EXECUTE stmt_insert_audit USING
+  !   convert_julian_timestamp(.arec.julian_ts),
+  !   .arec.seq_num,
+  !   .arec.txn_type,
+  !   TRIM(.arec.src_acct_id),
+  !   CASE WHEN TRIM(.arec.dst_acct_id) = '' THEN NULL ELSE TRIM(.arec.dst_acct_id) END,
+  !   enscribe_fixed2_to_decimal(.arec.txn_amount),
+  !   enscribe_fixed2_to_decimal(.arec.balance_after),
+  !   .arec.txn_status,
+  !   .arec.terminal_id,
+  !   .arec.node_number;
+  !
+  ! IF SQLCODE = 0 THEN
+  !   .status := STATUS_SUCCESS;
+  ! ELSE
+  !   .status := STATUS_ERR_FILE_IO;
+  ! END IF;
 
   CALL WRITE(audit_file_num,
              .arec,
@@ -265,6 +406,11 @@ END;  ! PROC WRITE_AUDIT_RECORD
 ! Helper: populates an audit_rec STRUCT from caller-supplied fields.
 ! Fills julian_ts from JULIANTIMESTAMP and terminal_id from the
 ! process-global g_terminal_id.
+!
+! CLOUD SQL MIGRATION:
+! - Replace JULIANTIMESTAMP with NOW(6) for microsecond precision
+! - Sequence number can be generated using UNIX_TIMESTAMP(NOW(6)) % 1000000
+! - Consider using UUID for unique audit record identification
 !
 ! Parameters:
 !   txn_type    INT      [IN]  TXN_* literal
@@ -288,6 +434,10 @@ PROC BUILD_AUDIT_REC(txn_type, src_acct, dst_acct,
 BEGIN
   INT(4) ts;
 
+  ! CLOUD SQL MIGRATION: Replace with SQL timestamp functions
+  ! SET ts = UNIX_TIMESTAMP(NOW(6));
+  ! SET .arec.seq_num = ts % 1000000;  -- Microsecond-based sequence
+
   CALL JULIANTIMESTAMP(ts);      ! NonStop built-in: microseconds since J2000
 
   .arec.julian_ts    := ts;
@@ -301,3 +451,77 @@ BEGIN
   CALL MOVL(src_acct, .arec.src_acct_id, 8);
   CALL MOVL(dst_acct, .arec.dst_acct_id, 8);
 END;  ! PROC BUILD_AUDIT_REC
+
+!---------------------------------------------------------------------------
+! CLOUD SQL MIGRATION HELPER PROCEDURES
+! These procedures assist with the migration from Enscribe to Cloud SQL
+!---------------------------------------------------------------------------
+
+!---------------------------------------------------------------------------
+! PROC CONVERT_FIXED2_TO_DECIMAL
+!
+! Converts Enscribe FIXED(2) scaled integer (cents) to SQL DECIMAL (dollars)
+!
+! Parameters:
+!   fixed2_value  FIXED(2) [IN]  Scaled integer value (cents)
+!   .decimal_str  STRING   [OUT] Decimal string representation
+!---------------------------------------------------------------------------
+PROC CONVERT_FIXED2_TO_DECIMAL(fixed2_value, .decimal_str) PUBLIC;
+  FIXED(2) fixed2_value;
+  STRING   .decimal_str[0:15];  ! Enough for 999999999.99
+BEGIN
+  INT dollars;
+  INT cents;
+  
+  dollars := fixed2_value / 100;
+  cents := fixed2_value % 100;
+  
+  ! Format as "dollars.cents"
+  CALL SPRINTF(.decimal_str, "%d.%02d", dollars, cents);
+END;  ! PROC CONVERT_FIXED2_TO_DECIMAL
+
+!---------------------------------------------------------------------------
+! PROC CONVERT_DECIMAL_TO_FIXED2
+!
+! Converts SQL DECIMAL string to Enscribe FIXED(2) scaled integer
+!
+! Parameters:
+!   decimal_str   STRING   [IN]  Decimal string (e.g., "123.45")
+!   .fixed2_value FIXED(2) [OUT] Scaled integer value (cents)
+!   .status       INT      [OUT] STATUS_SUCCESS or STATUS_ERR_INVALID_AMT
+!---------------------------------------------------------------------------
+PROC CONVERT_DECIMAL_TO_FIXED2(decimal_str, .fixed2_value, .status) PUBLIC;
+  STRING   decimal_str[0:15];
+  FIXED(2) .fixed2_value;
+  INT      .status;
+BEGIN
+  INT dollars;
+  INT cents;
+  INT decimal_pos;
+  
+  ! Find decimal point
+  decimal_pos := INDEX(decimal_str, ".");
+  
+  IF decimal_pos = 0 THEN
+  BEGIN
+    ! No decimal point - assume whole dollars
+    dollars := IFIX(decimal_str);
+    cents := 0;
+  END
+  ELSE
+  BEGIN
+    ! Extract dollars and cents
+    dollars := IFIX(decimal_str[0:decimal_pos-1]);
+    cents := IFIX(decimal_str[decimal_pos+1:decimal_pos+2]);
+  END;
+  
+  ! Validate range
+  IF dollars < -9999999 OR dollars > 9999999 THEN
+  BEGIN
+    .status := STATUS_ERR_INVALID_AMT;
+    RETURN;
+  END;
+  
+  .fixed2_value := (dollars * 100) + cents;
+  .status := STATUS_SUCCESS;
+END;  ! PROC CONVERT_DECIMAL_TO_FIXED2
