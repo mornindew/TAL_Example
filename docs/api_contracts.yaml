@@ -1,0 +1,828 @@
+# ATM Microservices API Contracts
+# OpenAPI 3.0 specification for inter-service communication
+
+openapi: 3.0.3
+info:
+  title: ATM Microservices API
+  description: API contracts for ATM system microservice decomposition
+  version: 1.0.0
+  contact:
+    name: ATM System Architecture Team
+    email: architecture@bank.com
+
+servers:
+  - url: https://api.atm.bank.com/v1
+    description: Production ATM API Gateway
+
+paths:
+  # Account Management Service APIs
+  /accounts/{accountId}/balance:
+    get:
+      summary: Get account balance
+      description: Retrieve current and available balance for an account
+      operationId: getAccountBalance
+      tags:
+        - Account Management
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9]{8}$'
+            example: "12345678"
+      responses:
+        '200':
+          description: Balance retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountBalance'
+        '404':
+          description: Account not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Database error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /accounts/{accountId}:
+    get:
+      summary: Get account details
+      description: Retrieve full account record for read-only operations
+      operationId: getAccount
+      tags:
+        - Account Management
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9]{8}$'
+      responses:
+        '200':
+          description: Account details retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '404':
+          description: Account not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /accounts/{accountId}/lock:
+    post:
+      summary: Lock account for update
+      description: Acquire exclusive lock on account record for updates
+      operationId: lockAccount
+      tags:
+        - Account Management
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9]{8}$'
+      responses:
+        '200':
+          description: Account locked successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountLock'
+        '409':
+          description: Account already locked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    put:
+      summary: Update locked account
+      description: Update account record and release lock
+      operationId: updateAccount
+      tags:
+        - Account Management
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9]{8}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountUpdate'
+      responses:
+        '200':
+          description: Account updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          description: Invalid lock token or data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # Transaction Processing Service APIs
+  /transactions/withdrawal:
+    post:
+      summary: Process withdrawal transaction
+      description: Debit account and return new balance
+      operationId: processWithdrawal
+      tags:
+        - Transaction Processing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WithdrawalRequest'
+      responses:
+        '200':
+          description: Withdrawal processed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResult'
+        '400':
+          description: Invalid amount or insufficient funds
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /transactions/deposit:
+    post:
+      summary: Process deposit transaction
+      description: Credit account and return new balance
+      operationId: processDeposit
+      tags:
+        - Transaction Processing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepositRequest'
+      responses:
+        '200':
+          description: Deposit processed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResult'
+        '400':
+          description: Invalid amount or limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /transactions/transfer:
+    post:
+      summary: Process inter-account transfer
+      description: Transfer funds between accounts atomically
+      operationId: processTransfer
+      tags:
+        - Transaction Processing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRequest'
+      responses:
+        '200':
+          description: Transfer processed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResult'
+        '400':
+          description: Invalid transfer parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /transactions/pin/verify:
+    post:
+      summary: Verify PIN
+      description: Validate PIN against account record
+      operationId: verifyPin
+      tags:
+        - Transaction Processing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PinVerificationRequest'
+      responses:
+        '200':
+          description: PIN verification result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PinVerificationResult'
+        '404':
+          description: Account not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # Session Management Service APIs
+  /sessions:
+    post:
+      summary: Create ATM session
+      description: Initialize new ATM session for terminal
+      operationId: createSession
+      tags:
+        - Session Management
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionCreateRequest'
+      responses:
+        '201':
+          description: Session created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '409':
+          description: Terminal already has active session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /sessions/{sessionId}/state:
+    put:
+      summary: Update session state
+      description: Advance session through state machine
+      operationId: updateSessionState
+      tags:
+        - Session Management
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionStateUpdate'
+      responses:
+        '200':
+          description: Session state updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          description: Invalid state transition
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /sessions/{sessionId}/transactions:
+    post:
+      summary: Begin transaction
+      description: Start new TMF transaction within session
+      operationId: beginTransaction
+      tags:
+        - Session Management
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '201':
+          description: Transaction started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionContext'
+        '400':
+          description: Session invalid or transaction already active
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /sessions/{sessionId}/transactions/{transactionId}/commit:
+    post:
+      summary: Commit transaction
+      description: Commit TMF transaction and update session
+      operationId: commitTransaction
+      tags:
+        - Session Management
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: transactionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Transaction committed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResult'
+        '400':
+          description: Transaction invalid or commit failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # Hardware Interface Service APIs
+  /hardware/card:
+    post:
+      summary: Process card insertion
+      description: Handle card reader data and validate account
+      operationId: processCardInsert
+      tags:
+        - Hardware Interface
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardData'
+      responses:
+        '200':
+          description: Card processed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardProcessResult'
+        '400':
+          description: Invalid card data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /hardware/pin:
+    post:
+      summary: Process PIN entry
+      description: Handle encrypted PIN data from PIN pad
+      operationId: processPinEntry
+      tags:
+        - Hardware Interface
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PinEntryData'
+      responses:
+        '200':
+          description: PIN entry processed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PinEntryResult'
+        '400':
+          description: PIN entry error or timeout
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /hardware/card/eject:
+    post:
+      summary: Eject card
+      description: Command card reader to eject card
+      operationId: ejectCard
+      tags:
+        - Hardware Interface
+      responses:
+        '200':
+          description: Card ejected successfully
+        '500':
+          description: Hardware error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # Audit Service APIs (Async Events)
+  /audit/events:
+    post:
+      summary: Log audit event
+      description: Record audit event for compliance and monitoring
+      operationId: logAuditEvent
+      tags:
+        - Audit Service
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditEvent'
+      responses:
+        '202':
+          description: Event accepted for processing
+        '400':
+          description: Invalid event data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+components:
+  schemas:
+    AccountBalance:
+      type: object
+      properties:
+        accountId:
+          type: string
+          pattern: '^[0-9]{8}$'
+        balance:
+          type: number
+          format: decimal
+          description: Current ledger balance in dollars
+        availableBalance:
+          type: number
+          format: decimal
+          description: Available balance after holds
+        currency:
+          type: string
+          enum: [USD]
+        lastUpdated:
+          type: string
+          format: date-time
+
+    Account:
+      type: object
+      properties:
+        accountId:
+          type: string
+          pattern: '^[0-9]{8}$'
+        holderName:
+          type: string
+          maxLength: 30
+        accountType:
+          type: string
+          enum: [CHECKING, SAVINGS, BUSINESS]
+        balance:
+          type: number
+          format: decimal
+        availableBalance:
+          type: number
+          format: decimal
+        status:
+          type: string
+          enum: [ACTIVE, FROZEN, LOCKED, CLOSED]
+        pinAttempts:
+          type: integer
+          minimum: 0
+          maximum: 3
+
+    AccountLock:
+      type: object
+      properties:
+        accountId:
+          type: string
+          pattern: '^[0-9]{8}$'
+        lockToken:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+
+    AccountUpdate:
+      type: object
+      properties:
+        lockToken:
+          type: string
+          format: uuid
+        balance:
+          type: number
+          format: decimal
+        availableBalance:
+          type: number
+          format: decimal
+        status:
+          type: string
+          enum: [ACTIVE, FROZEN, LOCKED, CLOSED]
+        pinAttempts:
+          type: integer
+
+    WithdrawalRequest:
+      type: object
+      required: [accountId, amount, sessionId]
+      properties:
+        accountId:
+          type: string
+          pattern: '^[0-9]{8}$'
+        amount:
+          type: number
+          format: decimal
+          minimum: 0.01
+          maximum: 1000.00
+        sessionId:
+          type: string
+          format: uuid
+
+    DepositRequest:
+      type: object
+      required: [accountId, amount, sessionId]
+      properties:
+        accountId:
+          type: string
+          pattern: '^[0-9]{8}$'
+        amount:
+          type: number
+          format: decimal
+          minimum: 0.01
+          maximum: 50000.00
+        sessionId:
+          type: string
+          format: uuid
+
+    TransferRequest:
+      type: object
+      required: [sourceAccountId, destinationAccountId, amount, sessionId]
+      properties:
+        sourceAccountId:
+          type: string
+          pattern: '^[0-9]{8}$'
+        destinationAccountId:
+          type: string
+          pattern: '^[0-9]{8}$'
+        amount:
+          type: number
+          format: decimal
+          minimum: 0.01
+          maximum: 25000.00
+        sessionId:
+          type: string
+          format: uuid
+
+    TransactionResult:
+      type: object
+      properties:
+        transactionId:
+          type: string
+          format: uuid
+        accountId:
+          type: string
+          pattern: '^[0-9]{8}$'
+        newBalance:
+          type: number
+          format: decimal
+        timestamp:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [SUCCESS, FAILED]
+
+    PinVerificationRequest:
+      type: object
+      required: [accountId, pinBlock]
+      properties:
+        accountId:
+          type: string
+          pattern: '^[0-9]{8}$'
+        pinBlock:
+          type: string
+          description: Encrypted PIN block from hardware
+          pattern: '^[0-9A-F]{16}$'
+
+    PinVerificationResult:
+      type: object
+      properties:
+        verified:
+          type: boolean
+        attemptsRemaining:
+          type: integer
+          minimum: 0
+          maximum: 3
+        accountLocked:
+          type: boolean
+
+    SessionCreateRequest:
+      type: object
+      required: [terminalId]
+      properties:
+        terminalId:
+          type: integer
+          minimum: 1
+        accountId:
+          type: string
+          pattern: '^[0-9]{8}$'
+
+    Session:
+      type: object
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        terminalId:
+          type: integer
+        accountId:
+          type: string
+          pattern: '^[0-9]{8}$'
+        state:
+          type: string
+          enum: [IDLE, CARD_READ, PIN_ENTRY, AUTHENTICATED, TRANSACTION_SELECT, TRANSACTION_AMOUNT, TRANSACTION_CONFIRM, RECEIPT, SESSION_END]
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+
+    SessionStateUpdate:
+      type: object
+      required: [newState]
+      properties:
+        newState:
+          type: string
+          enum: [IDLE, CARD_READ, PIN_ENTRY, AUTHENTICATED, TRANSACTION_SELECT, TRANSACTION_AMOUNT, TRANSACTION_CONFIRM, RECEIPT, SESSION_END]
+        context:
+          type: object
+          description: Additional state-specific data
+
+    TransactionContext:
+      type: object
+      properties:
+        transactionId:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          format: uuid
+        tmfTag:
+          type: string
+          description: TMF transaction identifier
+        createdAt:
+          type: string
+          format: date-time
+
+    CardData:
+      type: object
+      required: [accountId, cardType]
+      properties:
+        accountId:
+          type: string
+          pattern: '^[0-9]{8}$'
+        cardholderName:
+          type: string
+          maxLength: 30
+        cardType:
+          type: string
+          enum: [MAGNETIC, EMV_CHIP, CONTACTLESS]
+        expiryMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expiryYear:
+          type: integer
+        serviceCode:
+          type: string
+          pattern: '^[0-9]{3}$'
+
+    CardProcessResult:
+      type: object
+      properties:
+        accepted:
+          type: boolean
+        accountFound:
+          type: boolean
+        nextAction:
+          type: string
+          enum: [REQUEST_PIN, EJECT_CARD]
+
+    PinEntryData:
+      type: object
+      required: [pinBlock, status]
+      properties:
+        pinBlock:
+          type: string
+          pattern: '^[0-9A-F]{16}$'
+        pinLength:
+          type: integer
+          enum: [4]
+        status:
+          type: string
+          enum: [OK, TIMEOUT, CANCEL, TAMPER]
+
+    PinEntryResult:
+      type: object
+      properties:
+        processed:
+          type: boolean
+        verified:
+          type: boolean
+        nextAction:
+          type: string
+          enum: [PROCEED, RETRY_PIN, EJECT_CARD]
+
+    AuditEvent:
+      type: object
+      required: [eventType, timestamp]
+      properties:
+        eventType:
+          type: string
+          enum: [TRANSACTION_COMMIT, TRANSACTION_ABORT, PIN_FAILURE, ACCOUNT_LOCKED, SESSION_START, SESSION_END]
+        timestamp:
+          type: string
+          format: date-time
+        accountId:
+          type: string
+          pattern: '^[0-9]{8}$'
+        sessionId:
+          type: string
+          format: uuid
+        transactionId:
+          type: string
+          format: uuid
+        terminalId:
+          type: integer
+        amount:
+          type: number
+          format: decimal
+        balanceAfter:
+          type: number
+          format: decimal
+        details:
+          type: object
+          description: Event-specific additional data
+
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [INVALID_AMOUNT, INSUFFICIENT_FUNDS, LIMIT_EXCEEDED, NOT_FOUND, FILE_IO, TMF_ERROR, PIN_FAIL, ACCOUNT_LOCKED, SESSION_INVALID, HARDWARE_ERROR]
+        message:
+          type: string
+        details:
+          type: object
+        timestamp:
+          type: string
+          format: date-time
+
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    
+    OAuth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.bank.com/oauth/token
+          scopes:
+            atm:read: Read ATM data
+            atm:write: Modify ATM data
+            atm:admin: Administrative operations
+
+security:
+  - ApiKeyAuth: []
+  - OAuth2: [atm:read, atm:write]

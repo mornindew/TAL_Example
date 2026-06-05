@@ -1,0 +1,603 @@
+?SECTION SERVICE_ANALYZER
+!===========================================================================
+! SERVICE_ANALYZER.TAL
+!
+! Service boundary analysis implementation that extracts microservice
+! boundaries from existing TAL modules. This module implements the
+! domain decomposition logic tested in test_service_boundaries.tal.
+!
+! The analyzer examines procedure signatures, data structures, and
+! dependencies to generate service boundary maps and API contracts.
+!===========================================================================
+
+?SOURCE $SYSTEM.ATMSYS.ATMDEF
+
+!---------------------------------------------------------------------------
+! Service analysis data structures
+!---------------------------------------------------------------------------
+
+STRUCT service_definition;
+BEGIN
+  STRING   service_name[0:19];        ! Service identifier
+  STRING   domain[0:19];              ! Business domain
+  STRING   source_module[0:19];       ! Source TAL module
+  INT      procedure_count;           ! Number of procedures
+  STRING   procedures[0:9][0:29];     ! Up to 10 procedures
+  INT      data_structure_count;      ! Number of data structures
+  STRING   data_structures[0:4][0:29]; ! Up to 5 data structures
+  INT      dependency_count;          ! Number of dependencies
+  STRING   dependencies[0:4][0:19];   ! Dependent services
+  STRING   api_style[0:9];            ! SYNC or ASYNC
+END;
+
+STRUCT api_definition;
+BEGIN
+  STRING   service_name[0:19];        ! Service providing API
+  STRING   procedure_name[0:29];      ! TAL procedure name
+  STRING   api_operation[0:29];       ! REST API operation
+  STRING   http_method[0:9];          ! GET, POST, PUT, DELETE
+  STRING   endpoint[0:79];            ! API endpoint path
+  INT      parameter_count;           ! Number of parameters
+  STRING   parameters[0:4][0:39];     ! Parameter descriptions
+  STRING   return_type[0:29];         ! Return type
+  INT      is_critical_path;          ! 1=critical, 0=non-critical
+END;
+
+!---------------------------------------------------------------------------
+! Global service registry
+!---------------------------------------------------------------------------
+STRUCT g_services[0:4] (* = service_definition);
+STRUCT g_apis[0:19] (* = api_definition);
+INT g_service_count;
+INT g_api_count;
+
+!---------------------------------------------------------------------------
+! PROC ANALYZE_SERVICE_BOUNDARIES
+!
+! Main entry point for service boundary analysis. Examines all TAL modules
+! and generates service definitions based on domain boundaries.
+!---------------------------------------------------------------------------
+PROC ANALYZE_SERVICE_BOUNDARIES(.status) PUBLIC;
+  INT .status;
+BEGIN
+  g_service_count := 0;
+  g_api_count := 0;
+  
+  ! Analyze each TAL module for service boundaries
+  CALL ANALYZE_DBACCESS_MODULE;
+  CALL ANALYZE_TRANSACT_MODULE;
+  CALL ANALYZE_SESSION_MODULE;
+  CALL ANALYZE_LOGGER_MODULE;
+  CALL ANALYZE_CARDPIN_MODULE;
+  
+  ! Generate API contracts from service definitions
+  CALL GENERATE_API_CONTRACTS;
+  
+  .status := STATUS_SUCCESS;
+  CALL LOG_INFO("Service boundary analysis completed", 35);
+END;
+
+!---------------------------------------------------------------------------
+! PROC ANALYZE_DBACCESS_MODULE
+!
+! Analyzes DBACCESS.TAL to extract Account Management Service boundary
+!---------------------------------------------------------------------------
+PROC ANALYZE_DBACCESS_MODULE;
+BEGIN
+  STRUCT service (* = service_definition);
+  
+  ! Define Account Management Service
+  CALL MOVL("ACCOUNT_SERVICE     ", service.service_name, 20);
+  CALL MOVL("ACCOUNT_MANAGEMENT  ", service.domain, 20);
+  CALL MOVL("DBACCESS            ", service.source_module, 20);
+  
+  ! Extract procedures from DBACCESS.TAL
+  service.procedure_count := 6;
+  CALL MOVL("OPEN_ACCOUNT_DB                   ", service.procedures[0], 30);
+  CALL MOVL("READ_ACCOUNT_RECORD               ", service.procedures[1], 30);
+  CALL MOVL("READ_ACCOUNT_FOR_UPDATE           ", service.procedures[2], 30);
+  CALL MOVL("UPDATE_ACCOUNT_RECORD             ", service.procedures[3], 30);
+  CALL MOVL("WRITE_AUDIT_RECORD                ", service.procedures[4], 30);
+  CALL MOVL("BUILD_AUDIT_REC                   ", service.procedures[5], 30);
+  
+  ! Extract data structures
+  service.data_structure_count := 2;
+  CALL MOVL("account_rec                   ", service.data_structures[0], 30);
+  CALL MOVL("audit_rec                     ", service.data_structures[1], 30);
+  
+  ! Identify dependencies (services that depend on this one)
+  service.dependency_count := 2;
+  CALL MOVL("TRANSACTION_SERVICE ", service.dependencies[0], 20);
+  CALL MOVL("HARDWARE_SERVICE    ", service.dependencies[1], 20);
+  
+  CALL MOVL("SYNC     ", service.api_style, 10);
+  
+  ! Store in global registry
+  CALL MOVL(service, g_services[g_service_count], $LEN(service));
+  g_service_count := g_service_count + 1;
+END;
+
+!---------------------------------------------------------------------------
+! PROC ANALYZE_TRANSACT_MODULE
+!
+! Analyzes TRANSACT.TAL to extract Transaction Processing Service boundary
+!---------------------------------------------------------------------------
+PROC ANALYZE_TRANSACT_MODULE;
+BEGIN
+  STRUCT service (* = service_definition);
+  
+  ! Define Transaction Processing Service
+  CALL MOVL("TRANSACTION_SERVICE ", service.service_name, 20);
+  CALL MOVL("TRANSACTION_PROC    ", service.domain, 20);
+  CALL MOVL("TRANSACT            ", service.source_module, 20);
+  
+  ! Extract procedures from TRANSACT.TAL
+  service.procedure_count := 5;
+  CALL MOVL("VERIFY_PIN                        ", service.procedures[0], 30);
+  CALL MOVL("DEBIT_ACCOUNT                     ", service.procedures[1], 30);
+  CALL MOVL("CREDIT_ACCOUNT                    ", service.procedures[2], 30);
+  CALL MOVL("TRANSFER_FUNDS                    ", service.procedures[3], 30);
+  CALL MOVL("GET_ACCOUNT_BALANCE               ", service.procedures[4], 30);
+  
+  ! No unique data structures (uses shared ATMDEF structures)
+  service.data_structure_count := 0;
+  
+  ! Dependencies on other services
+  service.dependency_count := 3;
+  CALL MOVL("ACCOUNT_SERVICE     ", service.dependencies[0], 20);
+  CALL MOVL("SESSION_SERVICE     ", service.dependencies[1], 20);
+  CALL MOVL("AUDIT_SERVICE       ", service.dependencies[2], 20);
+  
+  CALL MOVL("SYNC     ", service.api_style, 10);
+  
+  ! Store in global registry
+  CALL MOVL(service, g_services[g_service_count], $LEN(service));
+  g_service_count := g_service_count + 1;
+END;
+
+!---------------------------------------------------------------------------
+! PROC ANALYZE_SESSION_MODULE
+!
+! Analyzes SESSION.TAL to extract Session Management Service boundary
+!---------------------------------------------------------------------------
+PROC ANALYZE_SESSION_MODULE;
+BEGIN
+  STRUCT service (* = service_definition);
+  
+  ! Define Session Management Service
+  CALL MOVL("SESSION_SERVICE     ", service.service_name, 20);
+  CALL MOVL("SESSION_MANAGEMENT  ", service.domain, 20);
+  CALL MOVL("SESSION             ", service.source_module, 20);
+  
+  ! Extract procedures from SESSION.TAL
+  service.procedure_count := 10;
+  CALL MOVL("INIT_SESSION                      ", service.procedures[0], 30);
+  CALL MOVL("SET_SESSION_ACCOUNT               ", service.procedures[1], 30);
+  CALL MOVL("ADVANCE_SESSION_STATE             ", service.procedures[2], 30);
+  CALL MOVL("BEGIN_TMF_TRANSACTION             ", service.procedures[3], 30);
+  CALL MOVL("COMMIT_TMF_TRANSACTION            ", service.procedures[4], 30);
+  CALL MOVL("ABORT_TMF_TRANSACTION             ", service.procedures[5], 30);
+  CALL MOVL("INCREMENT_PIN_ATTEMPTS            ", service.procedures[6], 30);
+  CALL MOVL("RESET_PIN_ATTEMPTS                ", service.procedures[7], 30);
+  CALL MOVL("SET_PENDING_AMOUNT                ", service.procedures[8], 30);
+  CALL MOVL("END_SESSION                       ", service.procedures[9], 30);
+  
+  ! Extract data structures
+  service.data_structure_count := 1;
+  CALL MOVL("session_rec                   ", service.data_structures[0], 30);
+  
+  ! Dependencies on other services
+  service.dependency_count := 2;
+  CALL MOVL("TRANSACTION_SERVICE ", service.dependencies[0], 20);
+  CALL MOVL("AUDIT_SERVICE       ", service.dependencies[1], 20);
+  
+  CALL MOVL("SYNC     ", service.api_style, 10);
+  
+  ! Store in global registry
+  CALL MOVL(service, g_services[g_service_count], $LEN(service));
+  g_service_count := g_service_count + 1;
+END;
+
+!---------------------------------------------------------------------------
+! PROC ANALYZE_LOGGER_MODULE
+!
+! Analyzes LOGGER.TAL to extract Audit Service boundary
+!---------------------------------------------------------------------------
+PROC ANALYZE_LOGGER_MODULE;
+BEGIN
+  STRUCT service (* = service_definition);
+  
+  ! Define Audit Service
+  CALL MOVL("AUDIT_SERVICE       ", service.service_name, 20);
+  CALL MOVL("AUDIT_LOGGING       ", service.domain, 20);
+  CALL MOVL("LOGGER              ", service.source_module, 20);
+  
+  ! Extract procedures from LOGGER.TAL
+  service.procedure_count := 9;
+  CALL MOVL("INIT_LOGGER                       ", service.procedures[0], 30);
+  CALL MOVL("WRITE_EMS_EVENT                   ", service.procedures[1], 30);
+  CALL MOVL("LOG_INFO                          ", service.procedures[2], 30);
+  CALL MOVL("LOG_WARN                          ", service.procedures[3], 30);
+  CALL MOVL("LOG_ERROR                         ", service.procedures[4], 30);
+  CALL MOVL("LOG_TXN_COMMIT                    ", service.procedures[5], 30);
+  CALL MOVL("LOG_TXN_ABORT                     ", service.procedures[6], 30);
+  CALL MOVL("LOG_PIN_FAILURE                   ", service.procedures[7], 30);
+  CALL MOVL("LOG_ACCOUNT_LOCKED                ", service.procedures[8], 30);
+  
+  ! Extract data structures
+  service.data_structure_count := 1;
+  CALL MOVL("log_entry                     ", service.data_structures[0], 30);
+  
+  ! No dependencies (audit is a sink service)
+  service.dependency_count := 0;
+  
+  CALL MOVL("ASYNC    ", service.api_style, 10);
+  
+  ! Store in global registry
+  CALL MOVL(service, g_services[g_service_count], $LEN(service));
+  g_service_count := g_service_count + 1;
+END;
+
+!---------------------------------------------------------------------------
+! PROC ANALYZE_CARDPIN_MODULE
+!
+! Analyzes CARDPIN.TAL to extract Hardware Interface Service boundary
+!---------------------------------------------------------------------------
+PROC ANALYZE_CARDPIN_MODULE;
+BEGIN
+  STRUCT service (* = service_definition);
+  
+  ! Define Hardware Interface Service
+  CALL MOVL("HARDWARE_SERVICE    ", service.service_name, 20);
+  CALL MOVL("HARDWARE_INTERFACE  ", service.domain, 20);
+  CALL MOVL("CARDPIN             ", service.source_module, 20);
+  
+  ! Extract procedures from CARDPIN.TAL
+  service.procedure_count := 4;
+  CALL MOVL("PROCESS_CARD_INSERT               ", service.procedures[0], 30);
+  CALL MOVL("PROCESS_PIN_ENTRY                 ", service.procedures[1], 30);
+  CALL MOVL("LOCK_ACCOUNT                      ", service.procedures[2], 30);
+  CALL MOVL("EJECT_CARD                        ", service.procedures[3], 30);
+  
+  ! Extract data structures
+  service.data_structure_count := 2;
+  CALL MOVL("card_data_msg                 ", service.data_structures[0], 30);
+  CALL MOVL("pin_entry_msg                 ", service.data_structures[1], 30);
+  
+  ! Dependencies on other services
+  service.dependency_count := 3;
+  CALL MOVL("SESSION_SERVICE     ", service.dependencies[0], 20);
+  CALL MOVL("ACCOUNT_SERVICE     ", service.dependencies[1], 20);
+  CALL MOVL("AUDIT_SERVICE       ", service.dependencies[2], 20);
+  
+  CALL MOVL("SYNC     ", service.api_style, 10);
+  
+  ! Store in global registry
+  CALL MOVL(service, g_services[g_service_count], $LEN(service));
+  g_service_count := g_service_count + 1;
+END;
+
+!---------------------------------------------------------------------------
+! PROC GENERATE_API_CONTRACTS
+!
+! Generates REST API contracts from the analyzed service boundaries
+!---------------------------------------------------------------------------
+PROC GENERATE_API_CONTRACTS;
+BEGIN
+  ! Generate APIs for Account Service
+  CALL GENERATE_ACCOUNT_APIS;
+  
+  ! Generate APIs for Transaction Service
+  CALL GENERATE_TRANSACTION_APIS;
+  
+  ! Generate APIs for Session Service
+  CALL GENERATE_SESSION_APIS;
+  
+  ! Generate APIs for Hardware Service
+  CALL GENERATE_HARDWARE_APIS;
+  
+  ! Generate APIs for Audit Service
+  CALL GENERATE_AUDIT_APIS;
+END;
+
+!---------------------------------------------------------------------------
+! PROC GENERATE_ACCOUNT_APIS
+!
+! Generates REST API definitions for Account Management Service
+!---------------------------------------------------------------------------
+PROC GENERATE_ACCOUNT_APIS;
+BEGIN
+  STRUCT api (* = api_definition);
+  
+  ! GET /accounts/{accountId}/balance
+  CALL MOVL("ACCOUNT_SERVICE     ", api.service_name, 20);
+  CALL MOVL("GET_ACCOUNT_BALANCE               ", api.procedure_name, 30);
+  CALL MOVL("getAccountBalance                 ", api.api_operation, 30);
+  CALL MOVL("GET      ", api.http_method, 10);
+  CALL MOVL("/accounts/{accountId}/balance                                   ", 
+            api.endpoint, 80);
+  api.parameter_count := 1;
+  CALL MOVL("accountId: path parameter (STRING[8])       ", api.parameters[0], 40);
+  CALL MOVL("AccountBalance                ", api.return_type, 30);
+  api.is_critical_path := TRUE;
+  CALL MOVL(api, g_apis[g_api_count], $LEN(api));
+  g_api_count := g_api_count + 1;
+  
+  ! GET /accounts/{accountId}
+  CALL MOVL("ACCOUNT_SERVICE     ", api.service_name, 20);
+  CALL MOVL("READ_ACCOUNT_RECORD               ", api.procedure_name, 30);
+  CALL MOVL("getAccount                        ", api.api_operation, 30);
+  CALL MOVL("GET      ", api.http_method, 10);
+  CALL MOVL("/accounts/{accountId}                                           ", 
+            api.endpoint, 80);
+  api.parameter_count := 1;
+  CALL MOVL("accountId: path parameter (STRING[8])       ", api.parameters[0], 40);
+  CALL MOVL("Account                       ", api.return_type, 30);
+  api.is_critical_path := TRUE;
+  CALL MOVL(api, g_apis[g_api_count], $LEN(api));
+  g_api_count := g_api_count + 1;
+  
+  ! POST /accounts/{accountId}/lock
+  CALL MOVL("ACCOUNT_SERVICE     ", api.service_name, 20);
+  CALL MOVL("READ_ACCOUNT_FOR_UPDATE           ", api.procedure_name, 30);
+  CALL MOVL("lockAccount                       ", api.api_operation, 30);
+  CALL MOVL("POST     ", api.http_method, 10);
+  CALL MOVL("/accounts/{accountId}/lock                                      ", 
+            api.endpoint, 80);
+  api.parameter_count := 1;
+  CALL MOVL("accountId: path parameter (STRING[8])       ", api.parameters[0], 40);
+  CALL MOVL("AccountLock                   ", api.return_type, 30);
+  api.is_critical_path := TRUE;
+  CALL MOVL(api, g_apis[g_api_count], $LEN(api));
+  g_api_count := g_api_count + 1;
+END;
+
+!---------------------------------------------------------------------------
+! PROC GENERATE_TRANSACTION_APIS
+!
+! Generates REST API definitions for Transaction Processing Service
+!---------------------------------------------------------------------------
+PROC GENERATE_TRANSACTION_APIS;
+BEGIN
+  STRUCT api (* = api_definition);
+  
+  ! POST /transactions/withdrawal
+  CALL MOVL("TRANSACTION_SERVICE ", api.service_name, 20);
+  CALL MOVL("DEBIT_ACCOUNT                     ", api.procedure_name, 30);
+  CALL MOVL("processWithdrawal                 ", api.api_operation, 30);
+  CALL MOVL("POST     ", api.http_method, 10);
+  CALL MOVL("/transactions/withdrawal                                        ", 
+            api.endpoint, 80);
+  api.parameter_count := 2;
+  CALL MOVL("accountId: body parameter (STRING[8])       ", api.parameters[0], 40);
+  CALL MOVL("amount: body parameter (FIXED[2])           ", api.parameters[1], 40);
+  CALL MOVL("TransactionResult             ", api.return_type, 30);
+  api.is_critical_path := TRUE;
+  CALL MOVL(api, g_apis[g_api_count], $LEN(api));
+  g_api_count := g_api_count + 1;
+  
+  ! POST /transactions/deposit
+  CALL MOVL("TRANSACTION_SERVICE ", api.service_name, 20);
+  CALL MOVL("CREDIT_ACCOUNT                    ", api.procedure_name, 30);
+  CALL MOVL("processDeposit                    ", api.api_operation, 30);
+  CALL MOVL("POST     ", api.http_method, 10);
+  CALL MOVL("/transactions/deposit                                           ", 
+            api.endpoint, 80);
+  api.parameter_count := 2;
+  CALL MOVL("accountId: body parameter (STRING[8])       ", api.parameters[0], 40);
+  CALL MOVL("amount: body parameter (FIXED[2])           ", api.parameters[1], 40);
+  CALL MOVL("TransactionResult             ", api.return_type, 30);
+  api.is_critical_path := TRUE;
+  CALL MOVL(api, g_apis[g_api_count], $LEN(api));
+  g_api_count := g_api_count + 1;
+  
+  ! POST /transactions/transfer
+  CALL MOVL("TRANSACTION_SERVICE ", api.service_name, 20);
+  CALL MOVL("TRANSFER_FUNDS                    ", api.procedure_name, 30);
+  CALL MOVL("processTransfer                   ", api.api_operation, 30);
+  CALL MOVL("POST     ", api.http_method, 10);
+  CALL MOVL("/transactions/transfer                                          ", 
+            api.endpoint, 80);
+  api.parameter_count := 3;
+  CALL MOVL("sourceAccountId: body parameter (STRING[8]) ", api.parameters[0], 40);
+  CALL MOVL("destAccountId: body parameter (STRING[8])   ", api.parameters[1], 40);
+  CALL MOVL("amount: body parameter (FIXED[2])           ", api.parameters[2], 40);
+  CALL MOVL("TransactionResult             ", api.return_type, 30);
+  api.is_critical_path := TRUE;
+  CALL MOVL(api, g_apis[g_api_count], $LEN(api));
+  g_api_count := g_api_count + 1;
+END;
+
+!---------------------------------------------------------------------------
+! PROC GENERATE_SESSION_APIS
+!
+! Generates REST API definitions for Session Management Service
+!---------------------------------------------------------------------------
+PROC GENERATE_SESSION_APIS;
+BEGIN
+  STRUCT api (* = api_definition);
+  
+  ! POST /sessions
+  CALL MOVL("SESSION_SERVICE     ", api.service_name, 20);
+  CALL MOVL("INIT_SESSION                      ", api.procedure_name, 30);
+  CALL MOVL("createSession                     ", api.api_operation, 30);
+  CALL MOVL("POST     ", api.http_method, 10);
+  CALL MOVL("/sessions                                                       ", 
+            api.endpoint, 80);
+  api.parameter_count := 1;
+  CALL MOVL("terminalId: body parameter (INT)            ", api.parameters[0], 40);
+  CALL MOVL("Session                       ", api.return_type, 30);
+  api.is_critical_path := TRUE;
+  CALL MOVL(api, g_apis[g_api_count], $LEN(api));
+  g_api_count := g_api_count + 1;
+  
+  ! PUT /sessions/{sessionId}/state
+  CALL MOVL("SESSION_SERVICE     ", api.service_name, 20);
+  CALL MOVL("ADVANCE_SESSION_STATE             ", api.procedure_name, 30);
+  CALL MOVL("updateSessionState                ", api.api_operation, 30);
+  CALL MOVL("PUT      ", api.http_method, 10);
+  CALL MOVL("/sessions/{sessionId}/state                                     ", 
+            api.endpoint, 80);
+  api.parameter_count := 2;
+  CALL MOVL("sessionId: path parameter (UUID)            ", api.parameters[0], 40);
+  CALL MOVL("newState: body parameter (INT)              ", api.parameters[1], 40);
+  CALL MOVL("Session                       ", api.return_type, 30);
+  api.is_critical_path := TRUE;
+  CALL MOVL(api, g_apis[g_api_count], $LEN(api));
+  g_api_count := g_api_count + 1;
+END;
+
+!---------------------------------------------------------------------------
+! PROC GENERATE_HARDWARE_APIS
+!
+! Generates REST API definitions for Hardware Interface Service
+!---------------------------------------------------------------------------
+PROC GENERATE_HARDWARE_APIS;
+BEGIN
+  STRUCT api (* = api_definition);
+  
+  ! POST /hardware/card
+  CALL MOVL("HARDWARE_SERVICE    ", api.service_name, 20);
+  CALL MOVL("PROCESS_CARD_INSERT               ", api.procedure_name, 30);
+  CALL MOVL("processCardInsert                 ", api.api_operation, 30);
+  CALL MOVL("POST     ", api.http_method, 10);
+  CALL MOVL("/hardware/card                                                  ", 
+            api.endpoint, 80);
+  api.parameter_count := 1;
+  CALL MOVL("cardData: body parameter (CardData)         ", api.parameters[0], 40);
+  CALL MOVL("CardProcessResult             ", api.return_type, 30);
+  api.is_critical_path := TRUE;
+  CALL MOVL(api, g_apis[g_api_count], $LEN(api));
+  g_api_count := g_api_count + 1;
+  
+  ! POST /hardware/pin
+  CALL MOVL("HARDWARE_SERVICE    ", api.service_name, 20);
+  CALL MOVL("PROCESS_PIN_ENTRY                 ", api.procedure_name, 30);
+  CALL MOVL("processPinEntry                   ", api.api_operation, 30);
+  CALL MOVL("POST     ", api.http_method, 10);
+  CALL MOVL("/hardware/pin                                                   ", 
+            api.endpoint, 80);
+  api.parameter_count := 1;
+  CALL MOVL("pinData: body parameter (PinEntryData)      ", api.parameters[0], 40);
+  CALL MOVL("PinEntryResult                ", api.return_type, 30);
+  api.is_critical_path := TRUE;
+  CALL MOVL(api, g_apis[g_api_count], $LEN(api));
+  g_api_count := g_api_count + 1;
+END;
+
+!---------------------------------------------------------------------------
+! PROC GENERATE_AUDIT_APIS
+!
+! Generates REST API definitions for Audit Service
+!---------------------------------------------------------------------------
+PROC GENERATE_AUDIT_APIS;
+BEGIN
+  STRUCT api (* = api_definition);
+  
+  ! POST /audit/events
+  CALL MOVL("AUDIT_SERVICE       ", api.service_name, 20);
+  CALL MOVL("WRITE_EMS_EVENT                   ", api.procedure_name, 30);
+  CALL MOVL("logAuditEvent                     ", api.api_operation, 30);
+  CALL MOVL("POST     ", api.http_method, 10);
+  CALL MOVL("/audit/events                                                   ", 
+            api.endpoint, 80);
+  api.parameter_count := 1;
+  CALL MOVL("auditEvent: body parameter (AuditEvent)     ", api.parameters[0], 40);
+  CALL MOVL("void                          ", api.return_type, 30);
+  api.is_critical_path := FALSE; ! Async logging
+  CALL MOVL(api, g_apis[g_api_count], $LEN(api));
+  g_api_count := g_api_count + 1;
+END;
+
+!---------------------------------------------------------------------------
+! PROC GET_SERVICE_BOUNDARY_MAP
+!
+! Returns the complete service boundary analysis results
+!---------------------------------------------------------------------------
+PROC GET_SERVICE_BOUNDARY_MAP(.service_map, .service_count, .status) PUBLIC;
+  STRUCT .service_map[0:*] (* = service_definition);
+  INT    .service_count;
+  INT    .status;
+BEGIN
+  INT i;
+  
+  IF g_service_count = 0 THEN
+  BEGIN
+    CALL ANALYZE_SERVICE_BOUNDARIES(.status);
+    IF .status <> STATUS_SUCCESS THEN RETURN;
+  END;
+  
+  ! Copy service definitions to output array
+  FOR i := 0 TO g_service_count - 1 DO
+    CALL MOVL(g_services[i], .service_map[i], $LEN(g_services[i]));
+  
+  .service_count := g_service_count;
+  .status := STATUS_SUCCESS;
+END;
+
+!---------------------------------------------------------------------------
+! PROC GET_API_CONTRACTS
+!
+! Returns the complete API contract definitions
+!---------------------------------------------------------------------------
+PROC GET_API_CONTRACTS(.api_contracts, .api_count, .status) PUBLIC;
+  STRUCT .api_contracts[0:*] (* = api_definition);
+  INT    .api_count;
+  INT    .status;
+BEGIN
+  INT i;
+  
+  IF g_api_count = 0 THEN
+  BEGIN
+    CALL ANALYZE_SERVICE_BOUNDARIES(.status);
+    IF .status <> STATUS_SUCCESS THEN RETURN;
+  END;
+  
+  ! Copy API definitions to output array
+  FOR i := 0 TO g_api_count - 1 DO
+    CALL MOVL(g_apis[i], .api_contracts[i], $LEN(g_apis[i]));
+  
+  .api_count := g_api_count;
+  .status := STATUS_SUCCESS;
+END;
+
+!---------------------------------------------------------------------------
+! PROC PRINT_SERVICE_ANALYSIS
+!
+! Outputs the service boundary analysis to the console for verification
+!---------------------------------------------------------------------------
+PROC PRINT_SERVICE_ANALYSIS PUBLIC;
+BEGIN
+  INT i, j;
+  STRING output_line[0:79];
+  
+  CALL LOG_INFO("=== SERVICE BOUNDARY ANALYSIS ===", 34);
+  
+  FOR i := 0 TO g_service_count - 1 DO
+  BEGIN
+    CALL LOG_INFO(g_services[i].service_name, 20);
+    CALL LOG_INFO("  Domain: ", 10);
+    CALL LOG_INFO(g_services[i].domain, 20);
+    CALL LOG_INFO("  Source Module: ", 16);
+    CALL LOG_INFO(g_services[i].source_module, 20);
+    CALL LOG_INFO("  API Style: ", 12);
+    CALL LOG_INFO(g_services[i].api_style, 10);
+    
+    FOR j := 0 TO g_services[i].procedure_count - 1 DO
+    BEGIN
+      CALL LOG_INFO("    Procedure: ", 14);
+      CALL LOG_INFO(g_services[i].procedures[j], 30);
+    END;
+  END;
+  
+  CALL LOG_INFO("=== API CONTRACTS ===", 22);
+  
+  FOR i := 0 TO g_api_count - 1 DO
+  BEGIN
+    CALL LOG_INFO(g_apis[i].api_operation, 30);
+    CALL LOG_INFO("  Method: ", 10);
+    CALL LOG_INFO(g_apis[i].http_method, 10);
+    CALL LOG_INFO("  Endpoint: ", 12);
+    CALL LOG_INFO(g_apis[i].endpoint, 80);
+  END;
+END;

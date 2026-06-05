@@ -5,6 +5,8 @@
 ! System-wide literals, constants, and shared STRUCT definitions for the
 ! NonStop ATM Transaction Processing System.
 !
+! UPDATED: Added service boundary analysis support for microservice decomposition
+!
 ! Compile with:  TAL /IN ATMDEF, OUT $SYSTEM.ATMSYS.ATMDEF/
 !
 ! These definitions are sourced into every compilation unit via:
@@ -115,6 +117,8 @@ LITERAL EMS_SESSION_END   = 1031;
 !
 ! FIXED(2) fields are stored as scaled INT(4) values (multiply by 100).
 ! Example: $4820.00 is stored as 482000.
+!
+! MICROSERVICE MAPPING: Account Management Service data ownership
 !---------------------------------------------------------------------------
 STRUCT account_rec;
 BEGIN
@@ -135,6 +139,8 @@ END;  ! account_rec  (80 bytes total)
 !
 ! Written to the Enscribe audit log file on every transaction event.
 ! Key: julian_timestamp(8 bytes) || sequence_num(4 bytes)
+!
+! MICROSERVICE MAPPING: Audit Service data ownership
 !---------------------------------------------------------------------------
 STRUCT audit_rec;
 BEGIN
@@ -156,6 +162,8 @@ END;  ! audit_rec  (64 bytes total)
 !
 ! In-memory session state. One record per active ATM session.
 ! Not persisted to disk — held in server process data segment.
+!
+! MICROSERVICE MAPPING: Session Management Service data ownership
 !---------------------------------------------------------------------------
 STRUCT session_rec;
 BEGIN
@@ -174,6 +182,8 @@ END;  ! session_rec  (48 bytes total)
 ! STRUCT: log_entry
 !
 ! Passed to PROC WRITE_EMS_EVENT for EMS console logging.
+!
+! MICROSERVICE MAPPING: Audit Service internal structure
 !---------------------------------------------------------------------------
 STRUCT log_entry;
 BEGIN
@@ -182,5 +192,54 @@ BEGIN
   INT(4)   julian_ts;          ! Timestamp
   STRING   msg_text[0:79];     ! 80-character message text
 END;  ! log_entry
+
+!---------------------------------------------------------------------------
+! MICROSERVICE BOUNDARY ANALYSIS STRUCTURES
+! Added for service decomposition analysis and API contract generation
+!---------------------------------------------------------------------------
+
+STRUCT service_boundary_info;
+BEGIN
+  STRING   tal_module[0:19];          ! Source TAL module name
+  STRING   service_name[0:19];        ! Microservice name
+  STRING   domain[0:19];              ! Business domain
+  INT      procedure_count;           ! Number of public procedures
+  STRING   primary_data_struct[0:29]; ! Primary data structure owned
+  INT      is_stateless;              ! 1=stateless, 0=stateful
+  INT      consistency_level;         ! 0=eventual, 1=strong
+  STRING   api_style[0:9];            ! SYNC or ASYNC
+END;  ! service_boundary_info
+
+STRUCT api_mapping;
+BEGIN
+  STRING   tal_procedure[0:29];       ! TAL procedure name
+  STRING   http_method[0:9];          ! GET, POST, PUT, DELETE
+  STRING   rest_endpoint[0:79];       ! REST API endpoint
+  STRING   request_schema[0:29];      ! Request body schema name
+  STRING   response_schema[0:29];     ! Response body schema name
+  INT      is_critical_path;          ! 1=critical, 0=non-critical
+END;  ! api_mapping
+
+!---------------------------------------------------------------------------
+! SERVICE BOUNDARY MAPPING CONSTANTS
+! Maps TAL modules to microservice boundaries
+!---------------------------------------------------------------------------
+LITERAL SERVICE_ACCOUNT_MGMT    = 1;  ! DBACCESS.TAL → Account Management Service
+LITERAL SERVICE_TRANSACTION     = 2;  ! TRANSACT.TAL → Transaction Processing Service
+LITERAL SERVICE_SESSION_MGMT    = 3;  ! SESSION.TAL → Session Management Service
+LITERAL SERVICE_AUDIT_LOGGING   = 4;  ! LOGGER.TAL → Audit Service
+LITERAL SERVICE_HARDWARE_INTF   = 5;  ! CARDPIN.TAL → Hardware Interface Service
+
+!---------------------------------------------------------------------------
+! API CONTRACT STATUS CODES
+! Extended status codes for microservice API responses
+!---------------------------------------------------------------------------
+LITERAL API_STATUS_OK           = 200;  ! Success
+LITERAL API_STATUS_CREATED      = 201;  ! Resource created
+LITERAL API_STATUS_ACCEPTED     = 202;  ! Async operation accepted
+LITERAL API_STATUS_BAD_REQUEST  = 400;  ! Invalid request
+LITERAL API_STATUS_NOT_FOUND    = 404;  ! Resource not found
+LITERAL API_STATUS_CONFLICT     = 409;  ! Resource conflict
+LITERAL API_STATUS_SERVER_ERROR = 500;  ! Internal server error
 
 ?POPLIST   ! Restore listing state
