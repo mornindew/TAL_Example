@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: audit-logging-config
+data:
+  retention-policy.json: |
+    {
+      "transaction_logs": {
+        "retention_days": 2555,
+        "description": "Financial transaction audit logs - 7 year retention for compliance"
+      },
+      "security_logs": {
+        "retention_days": 2555,
+        "description": "Security audit logs - 7 year retention for compliance"
+      },
+      "session_logs": {
+        "retention_days": 365,
+        "description": "Session logs - 1 year retention"
+      }
+    }
+  log-sinks.yaml: |
+    # Cloud Logging sinks for different log types
+    transaction_sink:
+      name: "atm-transaction-logs"
+      destination: "logging.googleapis.com/projects/PROJECT_ID/logs/atm-transactions"
+      filter: 'resource.type="k8s_container" AND resource.labels.container_name="audit-service" AND jsonPayload.event_type=~"transaction_.*"'
+      
+    security_sink:
+      name: "atm-security-logs"
+      destination: "logging.googleapis.com/projects/PROJECT_ID/logs/atm-security"
+      filter: 'resource.type="k8s_container" AND resource.labels.container_name="audit-service" AND jsonPayload.event_type=~"(pin_failure|account_locked)"'
+      
+    session_sink:
+      name: "atm-session-logs"
+      destination: "logging.googleapis.com/projects/PROJECT_ID/logs/atm-sessions"
+      filter: 'resource.type="k8s_container" AND resource.labels.container_name="audit-service" AND jsonPayload.event_type=~"session_.*"'
