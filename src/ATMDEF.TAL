@@ -5,6 +5,12 @@
 ! System-wide literals, constants, and shared STRUCT definitions for the
 ! NonStop ATM Transaction Processing System.
 !
+! CLOUD SQL MIGRATION NOTES:
+! - All STRUCT definitions map to Cloud SQL tables in cloud_sql_schema.sql
+! - FIXED(2) monetary fields convert to DECIMAL(12,2) in SQL
+! - Enscribe key-sequenced files become relational tables with PKs/FKs
+! - PIN blocks replaced with secure hash storage for PCI compliance
+!
 ! Compile with:  TAL /IN ATMDEF, OUT $SYSTEM.ATMSYS.ATMDEF/
 !
 ! These definitions are sourced into every compilation unit via:
@@ -33,6 +39,8 @@ LITERAL FALSE = 0;
 !---------------------------------------------------------------------------
 ! Status / return code literals
 ! Returned by all PROCs via an output INT parameter named .status
+!
+! CLOUD SQL MIGRATION: These map to stored procedure return codes
 !---------------------------------------------------------------------------
 LITERAL STATUS_SUCCESS          = 0;   ! Operation completed successfully
 LITERAL STATUS_ERR_INVALID_AMT  = 1;   ! Amount is zero, negative, or malformed
@@ -48,6 +56,7 @@ LITERAL STATUS_ERR_TMF          = 10;  ! TMF BEGINTRANSACTION / ENDTRANSACTION f
 
 !---------------------------------------------------------------------------
 ! Transaction type codes  (written to the audit log STRUCT txn_type field)
+! CLOUD SQL MIGRATION: Maps to transaction_types.type_id in reference table
 !---------------------------------------------------------------------------
 LITERAL TXN_WITHDRAWAL    = 1;
 LITERAL TXN_DEPOSIT       = 2;
@@ -59,6 +68,7 @@ LITERAL TXN_SESSION_END   = 7;
 
 !---------------------------------------------------------------------------
 ! ATM session state codes
+! CLOUD SQL MIGRATION: Maps to sessions.session_state with CHECK constraint
 !---------------------------------------------------------------------------
 LITERAL STATE_IDLE         = 0;
 LITERAL STATE_CARD_READ    = 1;
@@ -72,6 +82,7 @@ LITERAL STATE_SESSION_END  = 8;
 
 !---------------------------------------------------------------------------
 ! Business rule limits  (FIXED(2) — scaled by 100, i.e. cents)
+! CLOUD SQL MIGRATION: Externalized to transaction_limits table for runtime config
 !---------------------------------------------------------------------------
 LITERAL LIMIT_WITHDRAWAL_MAX = 100000;  ! $1,000.00  (100000 cents)
 LITERAL LIMIT_DEPOSIT_MAX    = 5000000; ! $50,000.00
@@ -80,22 +91,25 @@ LITERAL MAX_PIN_ATTEMPTS     = 3;
 
 !---------------------------------------------------------------------------
 ! Enscribe file and key size constants
+! CLOUD SQL MIGRATION: File concepts replaced with table schemas
 !---------------------------------------------------------------------------
-LITERAL ACCT_FILE_KEYLEN  = 8;    ! Account ID key length in bytes
-LITERAL ACCT_REC_LEN      = 80;   ! Account record length in bytes
-LITERAL AUDIT_FILE_KEYLEN = 12;   ! Audit log key: julian_ts(8) + seq(4)
-LITERAL AUDIT_REC_LEN     = 64;   ! Audit record length in bytes
-LITERAL SESSION_REC_LEN   = 48;   ! Session record length in bytes
+LITERAL ACCT_FILE_KEYLEN  = 8;    ! Account ID key length in bytes -> VARCHAR(8) PK
+LITERAL ACCT_REC_LEN      = 80;   ! Account record length in bytes -> table row
+LITERAL AUDIT_FILE_KEYLEN = 12;   ! Audit log key: julian_ts(8) + seq(4) -> composite unique index
+LITERAL AUDIT_REC_LEN     = 64;   ! Audit record length in bytes -> table row
+LITERAL SESSION_REC_LEN   = 48;   ! Session record length in bytes -> table row
 
 !---------------------------------------------------------------------------
 ! Enscribe file names  (Guardian fully-qualified names)
+! CLOUD SQL MIGRATION: File names become table names
 !---------------------------------------------------------------------------
-LITERAL ACCT_FILE_NAME    = "$DATA1.ATMSYS.ACCOUNTS";
-LITERAL AUDIT_FILE_NAME   = "$DATA1.ATMSYS.AUDITLOG";
-LITERAL SESSION_FILE_NAME = "$DATA1.ATMSYS.SESSIONS";
+LITERAL ACCT_FILE_NAME    = "$DATA1.ATMSYS.ACCOUNTS";    ! -> accounts table
+LITERAL AUDIT_FILE_NAME   = "$DATA1.ATMSYS.AUDITLOG";   ! -> audit_log table
+LITERAL SESSION_FILE_NAME = "$DATA1.ATMSYS.SESSIONS";   ! -> sessions table
 
 !---------------------------------------------------------------------------
 ! EMS (Event Management System) event numbers
+! CLOUD SQL MIGRATION: EMS events can be logged to application logs or monitoring system
 !---------------------------------------------------------------------------
 LITERAL EMS_ATM_INFO      = 1000;
 LITERAL EMS_ATM_WARN      = 1001;
@@ -115,6 +129,15 @@ LITERAL EMS_SESSION_END   = 1031;
 !
 ! FIXED(2) fields are stored as scaled INT(4) values (multiply by 100).
 ! Example: $4820.00 is stored as 482000.
+!
+! CLOUD SQL MIGRATION:
+! - Maps to 'accounts' table
+! - acct_id -> account_id VARCHAR(8) PRIMARY KEY
+! - holder_name -> holder_name VARCHAR(30) (trimmed)
+! - acct_type -> account_type VARCHAR(10) with CHECK constraint
+! - balance/available_bal -> DECIMAL(12,2) (converted from cents)
+! - pin_block -> pin_hash VARCHAR(64) (secure hash, not plaintext)
+! - Added created_at, updated_at timestamps for audit trail
 !---------------------------------------------------------------------------
 STRUCT account_rec;
 BEGIN
@@ -135,6 +158,14 @@ END;  ! account_rec  (80 bytes total)
 !
 ! Written to the Enscribe audit log file on every transaction event.
 ! Key: julian_timestamp(8 bytes) || sequence_num(4 bytes)
+!
+! CLOUD SQL MIGRATION:
+! - Maps to 'audit_log' table
+! - julian_ts -> transaction_timestamp TIMESTAMP(6) (converted from Julian)
+! - Composite key becomes unique index on (transaction_timestamp, sequence_number)
+! - Added auto-increment audit_id as surrogate primary key
+! - Foreign key constraints to accounts table
+! - Immutable table (triggers prevent UPDATE/DELETE)
 !---------------------------------------------------------------------------
 STRUCT audit_rec;
 BEGIN
@@ -156,6 +187,13 @@ END;  ! audit_rec  (64 bytes total)
 !
 ! In-memory session state. One record per active ATM session.
 ! Not persisted to disk — held in server process data segment.
+!
+! CLOUD SQL MIGRATION:
+! - Maps to 'sessions' table (now persistent for distributed processing)
+! - Added session_id UUID as primary key
+! - Added created_at, updated_at timestamps
+! - Foreign key constraints to accounts table
+! - Indexes on account_id, terminal_id, session_state for performance
 !---------------------------------------------------------------------------
 STRUCT session_rec;
 BEGIN
@@ -174,6 +212,10 @@ END;  ! session_rec  (48 bytes total)
 ! STRUCT: log_entry
 !
 ! Passed to PROC WRITE_EMS_EVENT for EMS console logging.
+!
+! CLOUD SQL MIGRATION:
+! - EMS events can be logged to application logs, monitoring systems,
+!   or a dedicated events table in Cloud SQL
 !---------------------------------------------------------------------------
 STRUCT log_entry;
 BEGIN
@@ -182,5 +224,13 @@ BEGIN
   INT(4)   julian_ts;          ! Timestamp
   STRING   msg_text[0:79];     ! 80-character message text
 END;  ! log_entry
+
+!---------------------------------------------------------------------------
+! CLOUD SQL MIGRATION HELPER LITERALS
+! These constants assist with the migration process
+!---------------------------------------------------------------------------
+LITERAL CLOUD_SQL_SCHEMA_VERSION = 1;
+LITERAL MIGRATION_BATCH_SIZE     = 1000;  ! Records per migration batch
+LITERAL DECIMAL_SCALE_FACTOR     = 100;   ! FIXED(2) to DECIMAL conversion
 
 ?POPLIST   ! Restore listing state
